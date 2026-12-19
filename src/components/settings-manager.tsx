@@ -13,10 +13,16 @@ export function SettingsManager({
   totalUsers,
   activeUsers,
   initialAllowedUsers,
+  dbStatus = "Supabase Connected",
+  appEnv = "prod",
+  passwordAuthEnabled = false,
 }: {
   totalUsers: number;
   activeUsers: number;
   initialAllowedUsers: AllowedUser[];
+  dbStatus?: string;
+  appEnv?: "stg" | "prod";
+  passwordAuthEnabled?: boolean;
 }) {
   const [allowedUsers, setAllowedUsers] = useState(initialAllowedUsers);
   const [newEmail, setNewEmail] = useState("");
@@ -97,10 +103,16 @@ export function SettingsManager({
         <article className="rounded-[20px] border border-outline/70 bg-white p-5">
           <div className="flex items-center gap-2 text-primary">
             <ShieldCheck className="h-4 w-4" />
-            <span className="text-xs font-semibold uppercase tracking-[0.18em]">Auth</span>
+            <span className="text-xs font-semibold uppercase tracking-[0.18em]">
+              Auth &amp; Storage ({appEnv.toUpperCase()})
+            </span>
           </div>
-          <p className="mt-3 text-base font-semibold text-foreground">Google SSO Allowlist</p>
-          <p className="text-sm text-muted">multi-email access control</p>
+          <p className="mt-3 text-base font-semibold text-foreground">
+            {passwordAuthEnabled
+              ? "Supabase Password + Google SSO"
+              : "Google SSO Only"}
+          </p>
+          <p className="text-sm text-muted">{dbStatus}</p>
         </article>
       </section>
 

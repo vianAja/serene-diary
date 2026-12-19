@@ -1,17 +1,49 @@
 import { and, asc, eq } from "drizzle-orm";
 import { getDb } from "@/lib/db/client";
 import { allowedUsers } from "@/lib/db/schema";
+import { getSupabaseAdmin } from "@/lib/supabase/server";
+import { getDefaultOwnerEmail } from "@/lib/app-env";
+
+export type AllowedUserItem = {
+  id: string;
+  email: string;
+  isActive: boolean;
+};
 
 function normalizeEmail(email: string) {
   return email.trim().toLowerCase();
 }
 
 export async function ensureDefaultAllowedEmail() {
-  try {
-    const db = getDb();
-    const defaultEmail = normalizeEmail(process.env.ALLOWED_EMAIL ?? "");
+  const defaultEmail = normalizeEmail(getDefaultOwnerEmail());
+  if (!defaultEmail) {
+    return;
+  }
 
-    if (!db || !defaultEmail) {
+  try {
+    const supabase = getSupabaseAdmin();
+    if (supabase) {
+      const { data, error } = await supabase
+        .from("allowed_users")
+        .select("id")
+        .eq("email", defaultEmail)
+        .limit(1);
+
+      if (!error && (!data || data.length === 0)) {
+        const now = new Date().toISOString();
+        await supabase.from("allowed_users").insert({
+          id: `allowed-${crypto.randomUUID()}`,
+          email: defaultEmail,
+          is_active: true,
+          created_at: now,
+          updated_at: now,
+        });
+      }
+      return;
+    }
+
+    const db = getDb();
+    if (!db) {
       return;
     }
 
@@ -38,20 +70,38 @@ export async function ensureDefaultAllowedEmail() {
   }
 }
 
-export async function isEmailAllowed(email: string) {
+export async function isEmailAllowed(email: string): Promise<boolean> {
   const targetEmail = normalizeEmail(email);
-  const db = getDb();
-  const defaultEmail = normalizeEmail(process.env.ALLOWED_EMAIL ?? "");
+  const defaultEmail = normalizeEmail(getDefaultOwnerEmail());
 
   if (!targetEmail) {
     return false;
   }
 
-  if (!db) {
-    return targetEmail === defaultEmail;
-  }
-
   try {
+    const supabase = getSupabaseAdmin();
+    if (supabase) {
+      await ensureDefaultAllowedEmail();
+      const { data, error } = await supabase
+        .from("allowed_users")
+        .select("id")
+        .eq("email", targetEmail)
+        .eq("is_active", true)
+        .limit(1);
+
+      if (error) {
+        console.error("isEmailAllowed Supabase error:", error.message);
+        return targetEmail === defaultEmail;
+      }
+
+      return Boolean(data && data.length > 0);
+    }
+
+    const db = getDb();
+    if (!db) {
+      return targetEmail === defaultEmail;
+    }
+
     await ensureDefaultAllowedEmail();
 
     const match = await db
@@ -67,44 +117,95 @@ export async function isEmailAllowed(email: string) {
   }
 }
 
-export async function listAllowedUsers() {
-  const db = getDb();
-  const defaultEmail = normalizeEmail(process.env.ALLOWED_EMAIL ?? "");
+export async function listAllowedUsers(): Promise<AllowedUserItem[]> {
+  const defaultEmail = normalizeEmail(getDefaultOwnerEmail());
 
-  if (!db) {
+  try {
+    const supabase = getSupabaseAdmin();
+    if (supabase) {
+      await ensureDefaultAllowedEmail();
+      const { data, error } = await supabase
+        .from("allowed_users")
+        .select("id, email, is_active")
+        .order("email", { ascending: true });
+
+      if (error) {
+        console.error("listAllowedUsers Supabase error:", error.message);
+      } else if (data) {
+        return data.map((row) => ({
+          id: row.id as string,
+          email: row.email as string,
+          isActive: Boolean(row.is_active),
+        }));
+      }
+    }
+
+    const db = getDb();
+    if (!db) {
+      return defaultEmail
+        ? [
+            {
+              id: "allowed-default",
+              email: defaultEmail,
+              isActive: true,
+            },
+          ]
+        : [];
+    }
+
+    await ensureDefaultAllowedEmail();
+
+    return db
+      .select({
+        id: allowedUsers.id,
+        email: allowedUsers.email,
+        isActive: allowedUsers.isActive,
+      })
+      .from(allowedUsers)
+      .orderBy(asc(allowedUsers.email));
+  } catch (error) {
+    console.error("listAllowedUsers error:", error);
     return defaultEmail
-      ? [
-          {
-            id: "allowed-default",
-            email: defaultEmail,
-            isActive: true,
-          },
-        ]
+      ? [{ id: "allowed-default", email: defaultEmail, isActive: true }]
       : [];
   }
-
-  await ensureDefaultAllowedEmail();
-
-  return db
-    .select({
-      id: allowedUsers.id,
-      email: allowedUsers.email,
-      isActive: allowedUsers.isActive,
-    })
-    .from(allowedUsers)
-    .orderBy(asc(allowedUsers.email));
 }
 
-export async function addAllowedUser(email: string) {
-  const db = getDb();
-
-  if (!db) {
+export async function addAllowedUser(email: string): Promise<AllowedUserItem[]> {
+  const normalizedEmail = normalizeEmail(email);
+  if (!normalizedEmail) {
     return listAllowedUsers();
   }
 
-  const normalizedEmail = normalizeEmail(email);
+  const supabase = getSupabaseAdmin();
+  if (supabase) {
+    const now = new Date().toISOString();
+    const { data: existing } = await supabase
+      .from("allowed_users")
+      .select("id")
+      .eq("email", normalizedEmail)
+      .limit(1);
 
-  if (!normalizedEmail) {
+    if (existing && existing.length > 0) {
+      await supabase
+        .from("allowed_users")
+        .update({ is_active: true, updated_at: now })
+        .eq("id", existing[0].id);
+    } else {
+      await supabase.from("allowed_users").insert({
+        id: `allowed-${crypto.randomUUID()}`,
+        email: normalizedEmail,
+        is_active: true,
+        created_at: now,
+        updated_at: now,
+      });
+    }
+
+    return listAllowedUsers();
+  }
+
+  const db = getDb();
+  if (!db) {
     return listAllowedUsers();
   }
 
@@ -133,9 +234,21 @@ export async function addAllowedUser(email: string) {
   return listAllowedUsers();
 }
 
-export async function setAllowedUserActive(id: string, isActive: boolean) {
-  const db = getDb();
+export async function setAllowedUserActive(
+  id: string,
+  isActive: boolean,
+): Promise<AllowedUserItem[]> {
+  const supabase = getSupabaseAdmin();
+  if (supabase) {
+    await supabase
+      .from("allowed_users")
+      .update({ is_active: isActive, updated_at: new Date().toISOString() })
+      .eq("id", id);
 
+    return listAllowedUsers();
+  }
+
+  const db = getDb();
   if (!db) {
     return listAllowedUsers();
   }

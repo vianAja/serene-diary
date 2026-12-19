@@ -57,29 +57,33 @@ export function DashboardChecklist({
   // Track which task IDs are currently being saved to show a spinner
   const [saving, setSaving] = useState<Set<string>>(new Set());
 
-  // On mount, reconcile with client-side localStorage (guarantees persistence across reloads)
+  // Reconcile client-side storage asynchronously to keep SSR hydration deterministic
   useEffect(() => {
-    // 1. Reconcile templates if client has stored template customization
-    const storedTemplates = loadStoredTemplates(initialTemplates);
-    const mergedTasks = mergeActiveTemplateTasks(storedTemplates);
-    const base = mergedTasks.length > 0 ? mergedTasks : initialTasks;
-    const all = [...base, ...scheduledTasks.filter((s) => !base.some((b) => b.id === s.id))];
+    const frame = window.requestAnimationFrame(() => {
+      const storedTemplates = loadStoredTemplates(initialTemplates);
+      const mergedTasks = mergeActiveTemplateTasks(storedTemplates);
+      const base = mergedTasks.length > 0 ? mergedTasks : initialTasks;
+      const all = [
+        ...base,
+        ...scheduledTasks.filter((s) => !base.some((b) => b.id === s.id)),
+      ];
 
-    // 2. Read local checklist state
-    const local = getLocalChecklist(checklistDate);
+      const local = getLocalChecklist(checklistDate);
 
-    setTasks(
-      all.map((task) => {
-        // Preference: local storage toggle > server persisted entry > default task completed
-        if (task.id in local) {
-          return { ...task, completed: local[task.id] };
-        }
-        if (task.id in persistedEntries) {
-          return { ...task, completed: persistedEntries[task.id] };
-        }
-        return task;
-      }),
-    );
+      setTasks(
+        all.map((task) => {
+          if (task.id in persistedEntries) {
+            return { ...task, completed: persistedEntries[task.id] };
+          }
+          if (task.id in local) {
+            return { ...task, completed: local[task.id] };
+          }
+          return task;
+        }),
+      );
+    });
+
+    return () => window.cancelAnimationFrame(frame);
   }, [initialTemplates, initialTasks, scheduledTasks, checklistDate, persistedEntries]);
 
   const totalTasks = tasks.length;

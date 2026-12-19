@@ -17,7 +17,7 @@ export async function AppShell({ children }: { children: ReactNode }) {
       <header className="fixed left-0 top-0 z-40 h-16 w-full border-b border-outline/70 bg-surface/95 shadow-[0_4px_16px_rgba(17,45,78,0.05)] backdrop-blur">
         <div className="mx-auto hidden h-full max-w-[1600px] items-center justify-between px-4 md:flex md:px-6">
           <div className="flex items-center gap-3">
-            <Link href="/checkin" className="text-[20px] font-bold tracking-[-0.02em] text-primary">
+            <Link href="/dashboard" className="text-[20px] font-bold tracking-[-0.02em] text-primary">
               SereneDiary
             </Link>
           </div>
@@ -25,8 +25,8 @@ export async function AppShell({ children }: { children: ReactNode }) {
           <div className="flex items-center gap-3">
             <ThemeToggle />
             <Link
-              href="/calendar"
-              aria-label="Open calendar"
+              href="/schedule"
+              aria-label="Open schedule"
               className="inline-flex h-10 w-10 items-center justify-center rounded-full border border-outline bg-surface text-primary hover:bg-surface-soft"
             >
               <CalendarDays className="h-4 w-4" />
@@ -45,7 +45,7 @@ export async function AppShell({ children }: { children: ReactNode }) {
         <div className="relative flex h-full items-center justify-between px-4 md:hidden">
           <ProfileMenu profile={profile} />
           <Link
-            href="/checkin"
+            href="/dashboard"
             className="absolute left-1/2 -translate-x-1/2 text-[24px] font-bold tracking-[-0.03em] text-primary"
           >
             SereneDiary
@@ -53,8 +53,8 @@ export async function AppShell({ children }: { children: ReactNode }) {
           <div className="flex items-center gap-2">
             <ThemeToggle />
             <Link
-              href="/calendar"
-              aria-label="Open calendar"
+              href="/schedule"
+              aria-label="Open schedule"
               className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-outline bg-surface text-primary"
             >
               <CalendarDays className="h-4 w-4" />

@@ -1,6 +1,12 @@
 import Image from "next/image";
 import { BookOpenText, ShieldCheck, Sparkles } from "lucide-react";
 import { GoogleSignInButton } from "@/components/google-sign-in-button";
+import { StagingAuthForm } from "@/components/staging-auth-form";
+import {
+  getAppEnv,
+  isGoogleAuthConfigured,
+  isPasswordAuthEnabled,
+} from "@/lib/app-env";
 
 type SignInPageProps = {
   searchParams?: Promise<Record<string, string | string[] | undefined>>;
@@ -8,11 +14,15 @@ type SignInPageProps = {
 
 function getErrorMessage(error: string | undefined) {
   if (error === "AccessDenied") {
-    return "Access denied. Only najwanoctavian@gmail.com is authorized to enter this workspace.";
+    return "Akses ditolak. Akun Anda belum terdaftar pada allowlist workspace.";
   }
 
   if (error === "MissingEmail") {
-    return "Your Google account did not return a valid email address.";
+    return "Akun Google tidak mengembalikan alamat email yang valid.";
+  }
+
+  if (error === "PasswordAuthDisabled") {
+    return "Login username/password tidak tersedia di mode production. Gunakan Google SSO.";
   }
 
   return null;
@@ -26,109 +36,109 @@ export default async function SignInPage({ searchParams }: SignInPageProps) {
       : undefined;
   const errorMessage = getErrorMessage(error);
 
+  const appEnv = getAppEnv();
+  const passwordEnabled = isPasswordAuthEnabled();
+  const googleConfigured = isGoogleAuthConfigured();
+
   return (
-    <>
-      <main className="flex min-h-screen flex-col items-center justify-center bg-surface px-4 pb-24 pt-20 md:hidden">
-        <div className="w-full max-w-md">
-          <header className="mb-8 flex flex-col items-center text-center">
-            <div className="mb-3 flex h-16 w-16 items-center justify-center rounded-[20px] bg-surface shadow-[0_4px_16px_rgba(17,45,78,0.05)]">
-              <Sparkles className="h-8 w-8 text-primary" />
-            </div>
-            <h1 className="mt-2 text-[28px] font-bold tracking-[-0.03em] text-foreground">
-              Welcome Back
+    <main className="flex min-h-screen items-center justify-center bg-background px-4 py-10">
+      <div className="flex w-full max-w-[460px] flex-col items-center">
+        <div className="mb-7 text-center">
+          <div className="mb-2 flex items-center justify-center gap-2">
+            <BookOpenText className="h-8 w-8 text-primary" />
+            <span className="text-2xl font-extrabold tracking-tight text-primary">
+              SereneDiary
+            </span>
+          </div>
+          <p className="text-sm text-muted">Stay mindful today</p>
+          <div className="mt-3 inline-flex items-center gap-2 rounded-full border border-outline bg-surface px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.16em] text-primary">
+            <ShieldCheck className="h-3.5 w-3.5" />
+            <span>
+              {passwordEnabled
+                ? `Environment: ${appEnv.toUpperCase()} • Password & Google SSO`
+                : `Environment: ${appEnv.toUpperCase()} • Google SSO Only`}
+            </span>
+          </div>
+        </div>
+
+        <section className="surface-card w-full rounded-[22px] p-6 sm:p-8">
+          <header className="mb-6">
+            <h1 className="text-[22px] font-semibold text-foreground">
+              Welcome back
             </h1>
-            <p className="mt-2 text-base text-muted">
-              Continue into your daily operations workspace.
+            <p className="mt-1.5 text-sm text-muted">
+              {passwordEnabled
+                ? "Masuk menggunakan Username / Email + Password (Supabase Auth) atau Google SSO."
+                : "Masuk dengan aman menggunakan akun Google SSO untuk melanjutkan."}
             </p>
           </header>
 
-          <section className="surface-card rounded-[24px] p-6">
-            <GoogleSignInButton
-              label="Continue with Google"
-              className="rounded-[14px] border-outline/80 py-4 text-[12px] font-semibold uppercase tracking-[0.04em]"
-            />
+          <div className="space-y-5">
+            {passwordEnabled ? (
+              <>
+                <StagingAuthForm />
 
-            <div className="my-5 flex items-center">
-              <div className="h-px flex-1 bg-outline/30" />
-              <span className="px-4 text-[12px] font-semibold uppercase tracking-[0.18em] text-muted">
-                SSO Only
-              </span>
-              <div className="h-px flex-1 bg-outline/30" />
-            </div>
+                <div className="relative flex items-center justify-center py-1">
+                  <div className="h-px w-full bg-outline/60" />
+                  <span className="absolute bg-surface px-3 text-[11px] font-semibold uppercase tracking-[0.18em] text-muted">
+                    Atau SSO
+                  </span>
+                </div>
+
+                <GoogleSignInButton
+                  label={
+                    googleConfigured
+                      ? "Continue with Google"
+                      : "Continue with Google (SSO)"
+                  }
+                  className="rounded-[12px] border-outline/80 py-3.5 text-sm font-medium"
+                />
+              </>
+            ) : (
+              <>
+                <GoogleSignInButton
+                  label="Continue with Google"
+                  className="rounded-[12px] border-outline/80 py-4 text-base font-medium"
+                />
+
+                <div className="relative flex items-center justify-center">
+                  <div className="h-px w-full bg-outline/50" />
+                  <span className="absolute bg-surface px-4 text-[11px] font-semibold uppercase tracking-[0.18em] text-muted">
+                    SSO Only
+                  </span>
+                </div>
+
+                <p className="text-sm leading-6 text-muted">
+                  Mode production hanya mengizinkan autentikasi melalui Google SSO dengan allowlist akun terverifikasi.
+                </p>
+              </>
+            )}
 
             {errorMessage ? (
-              <div className="mt-5 rounded-[16px] border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+              <div className="rounded-[14px] border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
                 {errorMessage}
               </div>
             ) : null}
-          </section>
-        </div>
-      </main>
-
-      <main className="hidden min-h-screen items-center justify-center bg-background px-4 py-10 md:flex">
-        <div className="flex w-full max-w-[440px] flex-col items-center">
-          <div className="mb-8 text-center">
-            <div className="mb-1 flex items-center justify-center gap-2">
-              <BookOpenText className="h-8 w-8 text-primary" />
-              <span className="text-2xl font-extrabold tracking-tight text-primary">
-                SereneDiary
-              </span>
-            </div>
-            <p className="text-base text-muted">Stay mindful today</p>
           </div>
+        </section>
 
-          <section className="surface-card w-full rounded-[20px] p-8">
-            <header className="mb-8">
-              <h1 className="text-[20px] font-semibold text-foreground">
-                Welcome back
-              </h1>
-              <p className="mt-2 text-sm text-muted">
-                Continue into your structured daily checklist workspace.
-              </p>
-            </header>
-
-            <div className="space-y-6">
-              <GoogleSignInButton className="rounded-[12px] border-outline/80 py-4 text-base font-medium" />
-
-              <div className="relative flex items-center justify-center">
-                <div className="h-px w-full bg-outline/40" />
-                <span className="absolute bg-white px-4 text-[12px] font-semibold uppercase tracking-[0.18em] text-muted">
-                  Secure Access
-                </span>
-              </div>
-
-              <div className="space-y-4">
-                <p className="text-sm leading-7 text-muted">
-                  Sign in securely with your Google account to continue.
-                </p>
-              </div>
-
-              {errorMessage ? (
-                <div className="rounded-[16px] border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
-                  {errorMessage}
-                </div>
-              ) : null}
-            </div>
-          </section>
-
-          <div className="mt-8 flex flex-col items-center gap-4 opacity-70">
-            <div className="flex gap-6 text-primary-soft">
-              <Sparkles className="h-5 w-5" />
-              <ShieldCheck className="h-5 w-5" />
-              <BookOpenText className="h-5 w-5" />
-            </div>
-            <div className="relative h-48 w-64 overflow-hidden rounded-[18px] bg-surface-soft">
-              <Image
-                alt="Mindful nature visual"
-                src="https://lh3.googleusercontent.com/aida-public/AB6AXuAw-7xrS00HQwoCkDOiXxwi7MkNbqv2FI7gs-d6LsmjQWB0tcIAcj6LZaQKptMfUPBOmygBe57gfItIOWWMLG1NVBTQtJyC4II-TyeAbmZ_ymnXOSUibnBEm6EgXjnAGepZeggOReGTvnQrG8ynTnK5aFHKvZf3dswnm3drtFTONMUQFKWqbIrPRqrXpN_V9F9EQhRfVb8PvRkbB5Akb-haypgicQskuAxmxo4QDA01WOx2KPCfLIYUEcN_N11CGRTi73c3gZThkHfn"
-                fill
-                sizes="256px"
-                className="object-cover opacity-45 grayscale"
-              />
-            </div>
+        <div className="mt-8 hidden flex-col items-center gap-4 opacity-70 md:flex">
+          <div className="flex gap-6 text-primary-soft">
+            <Sparkles className="h-5 w-5" />
+            <ShieldCheck className="h-5 w-5" />
+            <BookOpenText className="h-5 w-5" />
+          </div>
+          <div className="relative h-40 w-60 overflow-hidden rounded-[18px] bg-surface-soft">
+            <Image
+              alt="Mindful nature visual"
+              src="https://lh3.googleusercontent.com/aida-public/AB6AXuAw-7xrS00HQwoCkDOiXxwi7MkNbqv2FI7gs-d6LsmjQWB0tcIAcj6LZaQKptMfUPBOmygBe57gfItIOWWMLG1NVBTQtJyC4II-TyeAbmZ_ymnXOSUibnBEm6EgXjnAGepZeggOReGTvnQrG8ynTnK5aFHKvZf3dswnm3drtFTONMUQFKWqbIrPRqrXpN_V9F9EQhRfVb8PvRkbB5Akb-haypgicQskuAxmxo4QDA01WOx2KPCfLIYUEcN_N11CGRTi73c3gZThkHfn"
+              fill
+              sizes="240px"
+              className="object-cover opacity-45 grayscale"
+            />
           </div>
         </div>
-      </main>
-    </>
+      </div>
+    </main>
   );
 }

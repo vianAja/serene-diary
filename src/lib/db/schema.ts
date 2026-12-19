@@ -1,7 +1,9 @@
 import {
+  bigint,
   boolean,
   date,
   integer,
+  jsonb,
   pgTable,
   text,
   timestamp,
@@ -21,6 +23,7 @@ export const checklistTemplates = pgTable("checklist_templates", {
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 });
+
 export const allowedUsers = pgTable("allowed_users", {
   id: text("id").primaryKey(),
   email: text("email").notNull().unique(),
@@ -95,6 +98,63 @@ export const notes = pgTable("notes", {
   category: text("category").notNull().default("General"),
   visibility: text("visibility").notNull().default("private"), // 'public' | 'authenticated' | 'private'
   isPinned: boolean("is_pinned").notNull().default(false),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const kuliahSnapshots = pgTable("kuliah_snapshots", {
+  userId: text("user_id").primaryKey(),
+  version: integer("version").notNull().default(1),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAtMs: bigint("updated_at_ms", { mode: "number" }).notNull().default(0),
+  semester: integer("semester").notNull().default(1),
+  semesterLabel: text("semester_label").notNull().default("Semester 1"),
+  academicPeriod: text("academic_period").notNull().default(""),
+  currentSession: integer("current_session").notNull().default(1),
+  availableSessions: integer("available_sessions").array().notNull(),
+  syncedAt: timestamp("synced_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const kuliahCourses = pgTable("kuliah_courses", {
+  classId: text("class_id").primaryKey(),
+  userId: text("user_id").notNull().default("najwanoctavian@gmail.com"),
+  name: text("name").notNull(),
+  classCode: text("class_code").notNull().default(""),
+  semester: integer("semester").notNull().default(1),
+  lecturer: text("lecturer").notNull().default(""),
+  url: text("url").notNull().default(""),
+  scheduleDay: text("schedule_day"),
+  scheduleTime: text("schedule_time"),
+  scheduleRaw: text("schedule_raw"),
+  sessionsJson: jsonb("sessions_json").notNull().default([]),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const kuliahItems = pgTable("kuliah_items", {
+  id: text("id").primaryKey(),
+  userId: text("user_id").notNull().default("najwanoctavian@gmail.com"),
+  classId: text("class_id")
+    .notNull()
+    .references(() => kuliahCourses.classId, { onDelete: "cascade" }),
+  kind: text("kind").notNull(),
+  session: integer("session").notNull().default(1),
+  title: text("title").notNull(),
+  postTitle: text("post_title"),
+  deadline: text("deadline"),
+  deadlineIso: text("deadline_iso"),
+  itemDate: date("item_date"),
+  url: text("url").notNull().default(""),
+  edlinkDone: boolean("edlink_done").notNull().default(false),
+  manualDone: boolean("manual_done").notNull().default(false),
+  manualUpdatedAt: timestamp("manual_updated_at", { withTimezone: true }),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const userProfiles = pgTable("user_profiles", {
+  id: text("id").primaryKey(),
+  email: text("email").notNull().unique(),
+  username: text("username").notNull().unique(),
+  fullName: text("full_name"),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 });

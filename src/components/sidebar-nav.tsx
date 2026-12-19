@@ -15,19 +15,29 @@ import {
 
 const links = [
   {
-    href: "/checkin",
+    href: "/dashboard",
     label: "Check-in",
     icon: BookCheck,
+  },
+  {
+    href: "/reports/weekly",
+    label: "Weekly Checklist",
+    icon: CalendarRange,
+  },
+  {
+    href: "/schedule",
+    label: "Schedule",
+    icon: CalendarClock,
+  },
+  {
+    href: "/tahlil",
+    label: "Tahlil & Doa",
+    icon: BookOpenText,
   },
   {
     href: "/notes",
     label: "Notes",
     icon: NotebookPen,
-  },
-  {
-    href: "/reports/weekly",
-    label: "Weekly",
-    icon: CalendarRange,
   },
   {
     href: "/reports/monthly",
@@ -38,16 +48,6 @@ const links = [
     href: "/templates",
     label: "Templates",
     icon: FileStack,
-  },
-  {
-    href: "/tahlil",
-    label: "Tahlil",
-    icon: BookOpenText,
-  },
-  {
-    href: "/calendar",
-    label: "Calendar",
-    icon: CalendarClock,
   },
   {
     href: "/settings",
@@ -63,7 +63,10 @@ export function SidebarNav() {
     <nav className="grid gap-1 px-4">
       {links.map((link) => {
         const Icon = link.icon;
-        const active = pathname === link.href || pathname.startsWith(`${link.href}/`);
+        const active =
+          pathname === link.href ||
+          pathname.startsWith(`${link.href}/`) ||
+          (link.href === "/schedule" && pathname === "/calendar");
 
         return (
           <Link

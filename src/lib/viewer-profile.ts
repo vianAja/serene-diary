@@ -2,6 +2,7 @@ import { getServerSession } from "next-auth";
 import { unstable_rethrow } from "next/navigation";
 import { authOptions } from "@/auth";
 import { isEmailAllowed } from "@/lib/allowed-users";
+import { getAppEnv, isPasswordAuthEnabled } from "@/lib/app-env";
 
 export type ViewerProfile = {
   name: string;
@@ -33,13 +34,18 @@ export async function getViewerProfile(): Promise<ViewerProfile> {
     console.error("Failed to retrieve session in getViewerProfile:", error);
   }
 
+  const appEnv = getAppEnv();
+  const passwordEnabled = isPasswordAuthEnabled();
+
   if (!session?.user) {
     return {
       name: "Guest User",
       email: "Not signed in",
       initials: "GU",
       authLabel: "Signed out",
-      authDescription: "Access becomes available after a successful Google SSO sign-in.",
+      authDescription: passwordEnabled
+        ? "Sign in via Supabase Username/Email + Password or Google SSO (STG)."
+        : "Access becomes available after a successful Google SSO sign-in.",
       avatarUrl: null,
       signedIn: false,
     };
@@ -53,11 +59,12 @@ export async function getViewerProfile(): Promise<ViewerProfile> {
     name: displayName,
     email,
     initials: getInitials(displayName),
-    authLabel: "Google SSO",
-    authDescription:
-      allowed
-        ? "Access granted through the approved email allowlist."
-        : "This email is not included in the approved allowlist.",
+    authLabel: passwordEnabled
+      ? `Supabase Auth / SSO (${appEnv.toUpperCase()})`
+      : "Google SSO (PROD)",
+    authDescription: allowed
+      ? "Access granted through the approved Supabase allowlist."
+      : "This email is not included in the approved allowlist.",
     avatarUrl: session.user.image ?? null,
     signedIn: true,
   };

@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
 
 :root {
   --background: #f9f7f7;
@@ -136,18 +137,47 @@ html.theme-transition body * {
   box-shadow: var(--shadow);
 }
 
+@font-face {
+  font-family: "LPMQ IsepMisbah";
+  src: url("/fonts/LPMQ-IsepMisbah.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
 .tahlil-arabic {
   font-family:
-    "Noto Naskh Arabic",
-    "Noto Sans Arabic",
-    Amiri,
+    "LPMQ IsepMisbah",
     "Scheherazade New",
+    "Amiri Quran",
+    "Amiri",
     "Traditional Arabic",
     serif;
   font-weight: 400;
   font-kerning: normal;
   font-variant-ligatures: normal;
   text-rendering: optimizeLegibility;
+  color: #0f172a;
+}
+
+:root[data-theme="dark"] .tahlil-arabic {
+  color: #f8fafc;
+}
+
+.tahlil-latin {
+  color: #0d9488;
+}
+
+:root[data-theme="dark"] .tahlil-latin {
+  color: #2dd4bf;
+}
+
+.tahlil-meaning {
+  color: #334155;
+}
+
+:root[data-theme="dark"] .tahlil-meaning {
+  color: #cbd5e1;
 }
 
 .fade-up {

@@ -9,9 +9,20 @@ import {
   checklistTemplates,
   templateChecklistItems,
 } from "@/lib/db/schema";
+import { getSupabaseAdmin } from "@/lib/supabase/server";
+import { getDefaultOwnerEmail } from "@/lib/app-env";
 
-const defaultUserId = (process.env.ALLOWED_EMAIL ?? "demo-user").toLowerCase();
+const defaultUserId = getDefaultOwnerEmail();
 const defaultTemplateColors = ["#47626c", "#a16f54", "#5b7f68", "#7d6a8b"];
+
+function isInternalKuliahTemplate(id: string, focus?: string) {
+  return (
+    id.startsWith("kuliah-meta:") ||
+    id.startsWith("kuliah-course:") ||
+    focus === "kuliah_meta" ||
+    focus === "kuliah_course"
+  );
+}
 
 function cloneDefaultTemplates() {
   return structuredClone(getTemplateManagementSnapshot().templates);
@@ -39,6 +50,62 @@ function buildTemplateId(name: string, userId: string) {
   return `tpl-${userId.replace(/[^a-z0-9]/gi, "_")}-${slug || crypto.randomUUID().slice(0, 8)}`;
 }
 
+async function seedDefaultTemplatesSupabase(userId: string): Promise<TemplateDefinition[]> {
+  const supabase = getSupabaseAdmin();
+  const templates = cloneDefaultTemplates();
+  if (!supabase) return templates;
+
+  const timestamp = new Date().toISOString();
+
+  for (const [index, template] of templates.entries()) {
+    const templateId = `tpl-${userId.replace(/[^a-z0-9]/gi, "_")}-${template.id}`;
+
+    const { error: tplErr } = await supabase.from("checklist_templates").upsert(
+      {
+        id: templateId,
+        user_id: userId,
+        position: index,
+        name: template.name,
+        description: template.description,
+        focus: template.focus,
+        color: template.color,
+        short_label: template.shortLabel,
+        frequency: template.frequency,
+        is_active: template.active,
+        created_at: timestamp,
+        updated_at: timestamp,
+      },
+      { onConflict: "id", ignoreDuplicates: true },
+    );
+
+    if (tplErr) {
+      console.error("seedDefaultTemplatesSupabase checklist_templates error:", tplErr.message);
+      return templates;
+    }
+
+    if (template.items.length > 0) {
+      const { error: itemErr } = await supabase.from("template_checklist_items").upsert(
+        template.items.map((item, itemIdx) => ({
+          id: `item-${userId.replace(/[^a-z0-9]/gi, "_")}-${template.id}-${item.id}`,
+          template_id: templateId,
+          label: item.label,
+          category: item.category,
+          description: item.description,
+          window: item.window,
+          position: itemIdx,
+        })),
+        { onConflict: "id", ignoreDuplicates: true },
+      );
+
+      if (itemErr) {
+        console.error("seedDefaultTemplatesSupabase items error:", itemErr.message);
+      }
+    }
+  }
+
+  return getTemplateLibrary(userId, false);
+}
+
 async function seedDefaultTemplates(userId: string): Promise<TemplateDefinition[]> {
   const db = getDb();
   const templates = cloneDefaultTemplates();
@@ -51,12 +118,14 @@ async function seedDefaultTemplates(userId: string): Promise<TemplateDefinition[
 
   try {
     const existing = await db
-      .select({ id: checklistTemplates.id })
+      .select({ id: checklistTemplates.id, focus: checklistTemplates.focus })
       .from(checklistTemplates)
-      .where(eq(checklistTemplates.userId, userId))
-      .limit(1);
+      .where(eq(checklistTemplates.userId, userId));
 
-    if (existing.length > 0) {
+    const visibleExisting = existing.filter(
+      (row) => !isInternalKuliahTemplate(row.id, row.focus),
+    );
+    if (visibleExisting.length > 0) {
       return await getTemplateLibrary(userId);
     }
 
@@ -137,19 +206,88 @@ function mapTemplates(
   }));
 }
 
-export async function getTemplateLibrary(userId = defaultUserId) {
-  const db = getDb();
+export async function getTemplateLibrary(
+  userId = defaultUserId,
+  allowSeed = true,
+): Promise<TemplateDefinition[]> {
+  const supabase = getSupabaseAdmin();
+  if (supabase) {
+    try {
+      const { data: rawTemplates, error } = await supabase
+        .from("checklist_templates")
+        .select("*")
+        .eq("user_id", userId)
+        .order("position", { ascending: true })
+        .order("created_at", { ascending: false });
 
+      if (error) {
+        console.error("getTemplateLibrary Supabase error:", error.message);
+        return cloneDefaultTemplates();
+      }
+
+      const templatesRows = (rawTemplates ?? []).filter(
+        (row) => !isInternalKuliahTemplate(String(row.id), String(row.focus ?? "")),
+      );
+
+      if (templatesRows.length === 0) {
+        return allowSeed
+          ? await seedDefaultTemplatesSupabase(userId)
+          : cloneDefaultTemplates();
+      }
+
+      const templateIds = templatesRows.map((row) => String(row.id));
+      const { data: rawItems } = await supabase
+        .from("template_checklist_items")
+        .select("*")
+        .in("template_id", templateIds)
+        .order("position", { ascending: true });
+
+      const itemsByTemplate = new Map<string, TemplateItem[]>();
+      for (const item of rawItems ?? []) {
+        const tid = String(item.template_id);
+        const list = itemsByTemplate.get(tid) ?? [];
+        list.push({
+          id: String(item.id),
+          label: String(item.label),
+          category: String(item.category),
+          description: String(item.description),
+          window: String(item.window),
+        });
+        itemsByTemplate.set(tid, list);
+      }
+
+      return templatesRows.map((row) => ({
+        id: String(row.id),
+        name: String(row.name),
+        description: String(row.description),
+        focus: String(row.focus),
+        color: String(row.color),
+        shortLabel: String(row.short_label),
+        frequency: String(row.frequency),
+        active: Boolean(row.is_active),
+        items: itemsByTemplate.get(String(row.id)) ?? [],
+      }));
+    } catch (error) {
+      console.error("getTemplateLibrary Supabase exception:", error);
+      return cloneDefaultTemplates();
+    }
+  }
+
+  const db = getDb();
   if (!db) {
     return cloneDefaultTemplates();
   }
 
   try {
-    const templatesRows = await db
+    const rawTemplatesRows = await db
       .select()
       .from(checklistTemplates)
       .where(eq(checklistTemplates.userId, userId))
       .orderBy(asc(checklistTemplates.position), desc(checklistTemplates.createdAt));
+
+    const templatesRows = rawTemplatesRows.filter(
+      (row) => !isInternalKuliahTemplate(row.id, row.focus),
+    );
 
     if (templatesRows.length === 0) {
       return await seedDefaultTemplates(userId);
@@ -185,19 +323,40 @@ export async function createTemplate(
   },
   userId = defaultUserId,
 ) {
-  const db = getDb();
+  const trimmedName = name.trim();
+  const trimmedDescription = description.trim();
+  const currentTemplates = await getTemplateLibrary(userId);
+  const now = new Date();
+  const id = buildTemplateId(trimmedName, userId);
 
+  const supabase = getSupabaseAdmin();
+  if (supabase) {
+    await supabase.from("checklist_templates").insert({
+      id,
+      user_id: userId,
+      position: -1,
+      name: trimmedName,
+      description:
+        trimmedDescription || "A new template for structured daily checklist routines.",
+      focus: "Custom",
+      color: defaultTemplateColors[currentTemplates.length % defaultTemplateColors.length],
+      short_label: buildShortLabel(trimmedName),
+      frequency: "Daily",
+      is_active: false,
+      created_at: now.toISOString(),
+      updated_at: now.toISOString(),
+    });
+    return getTemplateLibrary(userId);
+  }
+
+  const db = getDb();
   if (!db) {
     return getTemplateLibrary(userId);
   }
 
-  const trimmedName = name.trim();
-  const trimmedDescription = description.trim();
-  const currentTemplates = await getTemplateLibrary(userId);
-
   try {
-    const nextTemplate = {
-      id: buildTemplateId(trimmedName, userId),
+    await db.insert(checklistTemplates).values({
+      id,
       userId,
       position: -1,
       name: trimmedName,
@@ -208,11 +367,9 @@ export async function createTemplate(
       shortLabel: buildShortLabel(trimmedName),
       frequency: "Daily",
       isActive: false,
-      createdAt: new Date(),
-      updatedAt: new Date(),
-    };
-
-    await db.insert(checklistTemplates).values(nextTemplate);
+      createdAt: now,
+      updatedAt: now,
+    });
   } catch (error) {
     console.error("createTemplate error:", error);
   }
@@ -231,14 +388,29 @@ export async function updateTemplate(
   },
   userId = defaultUserId,
 ) {
-  const db = getDb();
+  const trimmedName = name.trim();
+  const trimmedDescription = description.trim();
+  const altId = `tpl-${userId.replace(/[^a-z0-9]/gi, "_")}-${templateId}`;
 
-  if (!db) {
+  const supabase = getSupabaseAdmin();
+  if (supabase) {
+    await supabase
+      .from("checklist_templates")
+      .update({
+        name: trimmedName,
+        description: trimmedDescription,
+        short_label: buildShortLabel(trimmedName),
+        updated_at: new Date().toISOString(),
+      })
+      .eq("user_id", userId)
+      .in("id", [templateId, altId]);
     return getTemplateLibrary(userId);
   }
 
-  const trimmedName = name.trim();
-  const trimmedDescription = description.trim();
+  const db = getDb();
+  if (!db) {
+    return getTemplateLibrary(userId);
+  }
 
   try {
     await db
@@ -251,10 +423,7 @@ export async function updateTemplate(
       })
       .where(
         and(
-          or(
-            eq(checklistTemplates.id, templateId),
-            eq(checklistTemplates.id, `tpl-${userId.replace(/[^a-z0-9]/gi, "_")}-${templateId}`),
-          ),
+          or(eq(checklistTemplates.id, templateId), eq(checklistTemplates.id, altId)),
           eq(checklistTemplates.userId, userId),
         ),
       );
@@ -266,8 +435,19 @@ export async function updateTemplate(
 }
 
 export async function deleteTemplate(templateId: string, userId = defaultUserId) {
-  const db = getDb();
+  const altId = `tpl-${userId.replace(/[^a-z0-9]/gi, "_")}-${templateId}`;
 
+  const supabase = getSupabaseAdmin();
+  if (supabase) {
+    await supabase
+      .from("checklist_templates")
+      .delete()
+      .eq("user_id", userId)
+      .in("id", [templateId, altId]);
+    return getTemplateLibrary(userId);
+  }
+
+  const db = getDb();
   if (!db) {
     return getTemplateLibrary(userId);
   }
@@ -277,10 +457,7 @@ export async function deleteTemplate(templateId: string, userId = defaultUserId)
       .delete(checklistTemplates)
       .where(
         and(
-          or(
-            eq(checklistTemplates.id, templateId),
-            eq(checklistTemplates.id, `tpl-${userId.replace(/[^a-z0-9]/gi, "_")}-${templateId}`),
-          ),
+          or(eq(checklistTemplates.id, templateId), eq(checklistTemplates.id, altId)),
           eq(checklistTemplates.userId, userId),
         ),
       );
@@ -296,8 +473,22 @@ export async function toggleTemplateActive(
   active: boolean,
   userId = defaultUserId,
 ) {
-  const db = getDb();
+  const altId = `tpl-${userId.replace(/[^a-z0-9]/gi, "_")}-${templateId}`;
 
+  const supabase = getSupabaseAdmin();
+  if (supabase) {
+    await supabase
+      .from("checklist_templates")
+      .update({
+        is_active: active,
+        updated_at: new Date().toISOString(),
+      })
+      .eq("user_id", userId)
+      .in("id", [templateId, altId]);
+    return getTemplateLibrary(userId);
+  }
+
+  const db = getDb();
   if (!db) {
     return getTemplateLibrary(userId);
   }
@@ -311,10 +502,7 @@ export async function toggleTemplateActive(
       })
       .where(
         and(
-          or(
-            eq(checklistTemplates.id, templateId),
-            eq(checklistTemplates.id, `tpl-${userId.replace(/[^a-z0-9]/gi, "_")}-${templateId}`),
-          ),
+          or(eq(checklistTemplates.id, templateId), eq(checklistTemplates.id, altId)),
           eq(checklistTemplates.userId, userId),
         ),
       );
@@ -336,8 +524,50 @@ export async function createTemplateItem(
   },
   userId = defaultUserId,
 ) {
-  const db = getDb();
+  const altId = `tpl-${userId.replace(/[^a-z0-9]/gi, "_")}-${templateId}`;
 
+  const supabase = getSupabaseAdmin();
+  if (supabase) {
+    const { data: templates } = await supabase
+      .from("checklist_templates")
+      .select("id")
+      .eq("user_id", userId)
+      .in("id", [templateId, altId])
+      .limit(1);
+
+    if (!templates || templates.length === 0) {
+      return getTemplateLibrary(userId);
+    }
+
+    const actualTemplateId = String(templates[0].id);
+    const { data: items } = await supabase
+      .from("template_checklist_items")
+      .select("position")
+      .eq("template_id", actualTemplateId)
+      .order("position", { ascending: false })
+      .limit(1);
+
+    const nextPosition = (Number(items?.[0]?.position ?? -1)) + 1;
+
+    await supabase.from("template_checklist_items").insert({
+      id: `item-${actualTemplateId}-${crypto.randomUUID().slice(0, 8)}`,
+      template_id: actualTemplateId,
+      label: label.trim(),
+      category: "Checklist",
+      description: description.trim() || "Add a short supporting note for this task.",
+      window: "Flexible",
+      position: nextPosition,
+    });
+
+    await supabase
+      .from("checklist_templates")
+      .update({ updated_at: new Date().toISOString() })
+      .eq("id", actualTemplateId);
+
+    return getTemplateLibrary(userId);
+  }
+
+  const db = getDb();
   if (!db) {
     return getTemplateLibrary(userId);
   }
@@ -348,10 +578,7 @@ export async function createTemplateItem(
       .from(checklistTemplates)
       .where(
         and(
-          or(
-            eq(checklistTemplates.id, templateId),
-            eq(checklistTemplates.id, `tpl-${userId.replace(/[^a-z0-9]/gi, "_")}-${templateId}`),
-          ),
+          or(eq(checklistTemplates.id, templateId), eq(checklistTemplates.id, altId)),
           eq(checklistTemplates.userId, userId),
         ),
       )
@@ -398,8 +625,37 @@ export async function deleteTemplateItem(
   itemId: string,
   userId = defaultUserId,
 ) {
-  const db = getDb();
+  const altId = `tpl-${userId.replace(/[^a-z0-9]/gi, "_")}-${templateId}`;
 
+  const supabase = getSupabaseAdmin();
+  if (supabase) {
+    const { data: templates } = await supabase
+      .from("checklist_templates")
+      .select("id")
+      .eq("user_id", userId)
+      .in("id", [templateId, altId])
+      .limit(1);
+
+    if (!templates || templates.length === 0) {
+      return getTemplateLibrary(userId);
+    }
+
+    const actualTemplateId = String(templates[0].id);
+    await supabase
+      .from("template_checklist_items")
+      .delete()
+      .eq("id", itemId)
+      .eq("template_id", actualTemplateId);
+
+    await supabase
+      .from("checklist_templates")
+      .update({ updated_at: new Date().toISOString() })
+      .eq("id", actualTemplateId);
+
+    return getTemplateLibrary(userId);
+  }
+
+  const db = getDb();
   if (!db) {
     return getTemplateLibrary(userId);
   }
@@ -410,10 +666,7 @@ export async function deleteTemplateItem(
       .from(checklistTemplates)
       .where(
         and(
-          or(
-            eq(checklistTemplates.id, templateId),
-            eq(checklistTemplates.id, `tpl-${userId.replace(/[^a-z0-9]/gi, "_")}-${templateId}`),
-          ),
+          or(eq(checklistTemplates.id, templateId), eq(checklistTemplates.id, altId)),
           eq(checklistTemplates.userId, userId),
         ),
       )

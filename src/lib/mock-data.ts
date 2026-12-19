@@ -1,5 +1,6 @@
 import { sql } from "drizzle-orm";
 import { getDb } from "@/lib/db/client";
+import { getSupabaseAdmin } from "@/lib/supabase/server";
 
 export type ChecklistTask = {
   id: string;
@@ -318,24 +319,14 @@ export function getWeeklyReportSnapshot() {
     ],
     rows: [
       {
-        name: "Morning Meditation",
-        color: "#47626c",
-        completion: [true, true, true, false, true, true, true],
+        name: "Tahlil & Doa Arwah Mingguan",
+        color: "#0d9488",
+        completion: [false, false, false, false, true, false, false],
       },
       {
-        name: "Gratitude Journal",
-        color: "#a16f54",
-        completion: [true, false, true, true, true, false, true],
-      },
-      {
-        name: "Priority Review",
-        color: "#89a8b2",
-        completion: [true, true, true, true, true, true, false],
-      },
-      {
-        name: "Drink 2L of Water",
-        color: "#5b7f68",
-        completion: [false, true, false, true, false, true, true],
+        name: "Kuliah — Tugas, UTS & UAS Aktif",
+        color: "#3f72af",
+        completion: [true, true, false, true, true, false, false],
       },
     ],
     dailyNotes: [
@@ -408,12 +399,34 @@ export function getMonthlyReportSnapshot() {
 }
 
 export async function getDashboardStatus() {
+  const supabase = getSupabaseAdmin();
+
+  if (supabase) {
+    try {
+      const { error } = await supabase
+        .from("allowed_users")
+        .select("id")
+        .limit(1);
+
+      if (!error) {
+        return {
+          label: "Supabase Connected",
+          description:
+            "Workspace terhubung langsung ke Supabase untuk checklist, catatan, dan data kuliah.",
+        };
+      }
+    } catch {
+      // Fall through to check Drizzle DB
+    }
+  }
+
   const db = getDb();
 
   if (!db) {
     return {
-      label: "Demo Data",
-      description: "The interface runs fully even when DATABASE_URL has not been configured yet.",
+      label: "Database Not Configured",
+      description:
+        "Configure SUPABASE_URL & SUPABASE_SECRET_KEY (or DATABASE_URL) to enable persistent storage.",
     };
   }
 
@@ -421,15 +434,15 @@ export async function getDashboardStatus() {
     await db.execute(sql`select 1`);
 
     return {
-      label: "Neon Connected",
+      label: "Supabase PostgreSQL Connected",
       description:
-        "The project is ready to continue with persistent PostgreSQL integration.",
+        "The project is connected to persistent PostgreSQL storage.",
     };
   } catch {
     return {
       label: "Connection Pending",
       description:
-        "DATABASE_URL is present, but the database connection has not been validated successfully yet.",
+        "Database credentials are present, but the connection has not been validated successfully yet.",
     };
   }
 }

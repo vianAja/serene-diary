@@ -19,6 +19,9 @@ export default async function SettingsPage() {
         totalUsers={overview.totalUsers}
         activeUsers={overview.activeUsers}
         initialAllowedUsers={overview.allowedUsers}
+        dbStatus={overview.dbStatus}
+        appEnv={overview.appEnv}
+        passwordAuthEnabled={overview.passwordAuthEnabled}
       />
     </div>
   );

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -40,7 +40,7 @@ export function NoteViewOrEdit({
   const [isEditing, setIsEditing] = useState(initialEditing && canEdit);
   const [preview, setPreview] = useState(false); // toggle markdown preview while editing
   const [copied, setCopied] = useState(false);
-  const [isPending, startTransition] = useTransition();
+  const [isSaving, setIsSaving] = useState(false);
 
   // Edit form state
   const [title, setTitle] = useState(initialNote.title);
@@ -65,33 +65,45 @@ export function NoteViewOrEdit({
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSaving) return;
     if (!title.trim()) {
       setErrorMsg("Note title is required.");
       return;
     }
     setErrorMsg("");
     setSuccessMsg("");
+    setIsSaving(true);
 
-    startTransition(async () => {
-      try {
-        const res = await fetch(`/api/notes/${note.id}`, {
-          method: "PUT",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ title, content, category, visibility, isPinned }),
-        });
-        const data = await res.json();
-        if (!res.ok) throw new Error(data.error || "Failed to update note");
-
-        setNote(data.note);
-        setIsEditing(false);
-        setPreview(false);
-        setSuccessMsg("Note saved successfully!");
-        setTimeout(() => setSuccessMsg(""), 3000);
-        router.refresh();
-      } catch (err: unknown) {
-        setErrorMsg(err instanceof Error ? err.message : "Error saving note");
+    try {
+      const res = await fetch(`/api/notes/${note.id}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ title, content, category, visibility, isPinned }),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        note?: NoteItem;
+        error?: string;
+      };
+      if (!res.ok || !data.note) {
+        throw new Error(data.error || "Failed to update note");
       }
-    });
+
+      setNote(data.note);
+      setTitle(data.note.title);
+      setContent(data.note.content);
+      setCategory(data.note.category);
+      setVisibility(data.note.visibility);
+      setIsPinned(data.note.isPinned);
+      setIsEditing(false);
+      setPreview(false);
+      setSuccessMsg("Note saved successfully!");
+      setTimeout(() => setSuccessMsg(""), 3000);
+      router.refresh();
+    } catch (err: unknown) {
+      setErrorMsg(err instanceof Error ? err.message : "Error saving note");
+    } finally {
+      setIsSaving(false);
+    }
   };
 
   const handleCancelEdit = () => {
@@ -106,19 +118,22 @@ export function NoteViewOrEdit({
   };
 
   const handleDelete = async () => {
+    if (isSaving) return;
     if (!confirm("Are you sure you want to delete this note?")) return;
-    startTransition(async () => {
-      try {
-        const res = await fetch(`/api/notes/${note.id}`, { method: "DELETE" });
-        if (!res.ok) {
-          const data = await res.json();
-          throw new Error(data.error || "Failed to delete");
-        }
-        router.push("/notes");
-      } catch (err) {
-        alert(err instanceof Error ? err.message : "Failed to delete note");
+    setErrorMsg("");
+    setIsSaving(true);
+    try {
+      const res = await fetch(`/api/notes/${note.id}`, { method: "DELETE" });
+      if (!res.ok) {
+        const data = (await res.json().catch(() => ({}))) as { error?: string };
+        throw new Error(data.error || "Failed to delete");
       }
-    });
+      router.push("/notes");
+      router.refresh();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "Failed to delete note");
+      setIsSaving(false);
+    }
   };
 
   const createdDate = new Date(note.createdAt).toLocaleDateString("id-ID", {
@@ -365,11 +380,11 @@ export function NoteViewOrEdit({
               </button>
               <button
                 type="submit"
-                disabled={isPending}
+                disabled={isSaving}
                 className="inline-flex items-center gap-2 rounded-xl bg-primary px-5 py-2 text-sm font-semibold text-white shadow-sm hover:bg-primary/90 disabled:opacity-50"
               >
                 <Save className="h-4 w-4" />
-                {isPending ? "Saving..." : "Save Changes"}
+                {isSaving ? "Saving..." : "Save Changes"}
               </button>
             </div>
           </form>

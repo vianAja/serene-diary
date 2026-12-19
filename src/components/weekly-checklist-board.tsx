@@ -255,38 +255,39 @@ export function WeeklyChecklistBoard({
     }
   }
 
-  function handleSyncFromEdlink() {
+  function handleRefreshKuliah() {
     setSyncError(null);
     setSyncNotice(null);
     startSync(async () => {
       try {
-        const res = await fetch("/api/kuliah/sync", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ fromFile: true }),
+        const res = await fetch("/api/kuliah", {
+          method: "GET",
+          cache: "no-store",
         });
         const payload = (await res.json()) as {
-          ok?: boolean;
           error?: string;
           snapshot?: PersistedKuliahSnapshot;
-          result?: { coursesSynced: number; itemsSynced: number };
         };
 
-        if (!res.ok || !payload.ok || !payload.snapshot) {
+        if (!res.ok || !payload.snapshot) {
           throw new Error(
-            payload.error || "Gagal menyinkronkan data Edlink ke Supabase.",
+            payload.error || "Gagal memuat ulang data kuliah dari Supabase.",
           );
         }
 
         setKuliahSnapshot(payload.snapshot);
+        const totalItemsCount = payload.snapshot.courses.reduce(
+          (sum, course) => sum + course.items.length,
+          0,
+        );
         setSyncNotice(
-          `Sinkronisasi selesai: ${payload.result?.coursesSynced ?? 0} mata kuliah dan ${payload.result?.itemsSynced ?? 0} item diperbarui di Supabase.`,
+          `Data kuliah dimuat ulang: ${payload.snapshot.courses.length} mata kuliah dan ${totalItemsCount} item dari Supabase.`,
         );
       } catch (error) {
         setSyncError(
           error instanceof Error
             ? error.message
-            : "Sinkronisasi Edlink gagal.",
+            : "Gagal memuat ulang data kuliah.",
         );
       }
     });
@@ -500,7 +501,7 @@ export function WeeklyChecklistBoard({
             </Link>
             <button
               type="button"
-              onClick={handleSyncFromEdlink}
+              onClick={handleRefreshKuliah}
               disabled={isSyncing}
               className="inline-flex min-h-10 items-center gap-2 rounded-full bg-primary px-4 py-2 text-xs font-semibold text-white hover:bg-primary/90 disabled:cursor-wait disabled:opacity-70"
             >
@@ -509,7 +510,7 @@ export function WeeklyChecklistBoard({
               ) : (
                 <RefreshCw className="h-4 w-4" />
               )}
-              <span>{isSyncing ? "Menyinkronkan..." : "Sync Data Alya"}</span>
+              <span>{isSyncing ? "Memuat ulang..." : "Refresh Data Kuliah"}</span>
             </button>
           </div>
         </div>
@@ -557,15 +558,15 @@ export function WeeklyChecklistBoard({
               Belum ada data Kuliah tersinkron di Supabase
             </p>
             <p className="mt-1.5 text-sm text-muted">
-              Klik tombol <strong>Sync Data Alya</strong> di atas atau jalankan{" "}
+              Sinkronkan data kuliah dari Bot Alya ke{" "}
+              <code className="rounded bg-surface px-1.5 py-0.5 text-xs">
+                POST /api/kuliah/sync
+              </code>{" "}
+              (atau jalankan{" "}
               <code className="rounded bg-surface px-1.5 py-0.5 text-xs">
                 npm run sync:kuliah
               </code>{" "}
-              untuk memuat mata kuliah, tugas, UTS, dan UAS dari{" "}
-              <code className="rounded bg-surface px-1.5 py-0.5 text-xs">
-                edlink_status.json
-              </code>
-              .
+              di lingkungan lokal), lalu klik <strong>Refresh Data Kuliah</strong> di atas.
             </p>
           </div>
         ) : (

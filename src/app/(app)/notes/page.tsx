@@ -3,6 +3,8 @@ import { getNotesForUser, NoteStorageError } from "@/lib/notes";
 import type { NoteItem } from "@/lib/notes";
 import { NotesManager } from "@/components/notes-manager";
 
+export const dynamic = "force-dynamic";
+
 export const metadata = {
   title: "Notes & Reflections | SereneDiary",
   description: "Capture thoughts, project logs, or share public notes with secure RBAC and random URLs.",
@@ -24,5 +26,15 @@ export default async function NotesPage() {
     throw error;
   }
 
-  return <NotesManager initialNotes={initialNotes} currentUserEmail={userId} />;
+  const notesKey = initialNotes
+    .map((n) => `${n.id}:${new Date(n.updatedAt).getTime()}:${n.isPinned ? 1 : 0}`)
+    .join("|");
+
+  return (
+    <NotesManager
+      key={notesKey}
+      initialNotes={initialNotes}
+      currentUserEmail={userId}
+    />
+  );
 }

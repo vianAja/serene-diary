@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -31,7 +31,8 @@ export function NotesManager({ initialNotes, currentUserEmail }: NotesManagerPro
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedTab, setSelectedTab] = useState<"all" | "mine" | "public" | "shared" | "pinned">("all");
   const [copiedId, setCopiedId] = useState<string | null>(null);
-  const [isPending, startTransition] = useTransition();
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [busyId, setBusyId] = useState<string | null>(null);
 
   const handleCopyLink = async (noteId: string) => {
     const origin = typeof window !== "undefined" ? window.location.origin : "";
@@ -48,41 +49,57 @@ export function NotesManager({ initialNotes, currentUserEmail }: NotesManagerPro
   const handleDelete = async (noteId: string) => {
     if (!confirm("Are you sure you want to delete this note?")) return;
 
-    startTransition(async () => {
-      try {
-        const res = await fetch(`/api/notes/${noteId}`, { method: "DELETE" });
-        if (!res.ok) {
-          const data = await res.json();
-          throw new Error(data.error || "Failed to delete");
-        }
-        setNotes((prev) => prev.filter((n) => n.id !== noteId));
-      } catch (err) {
-        alert(err instanceof Error ? err.message : "Failed to delete note");
+    setActionError(null);
+    setBusyId(noteId);
+    try {
+      const res = await fetch(`/api/notes/${noteId}`, { method: "DELETE" });
+      if (!res.ok) {
+        const data = (await res.json().catch(() => ({}))) as { error?: string };
+        throw new Error(data.error || "Failed to delete");
       }
-    });
+      setNotes((prev) => prev.filter((n) => n.id !== noteId));
+      router.refresh();
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : "Failed to delete note");
+    } finally {
+      setBusyId(null);
+    }
   };
 
   const handleTogglePin = async (note: NoteItem) => {
     const isOwner = currentUserEmail && note.authorEmail.toLowerCase() === currentUserEmail.toLowerCase();
-    if (!isOwner) return;
+    if (!isOwner || busyId === note.id) return;
 
-    startTransition(async () => {
-      try {
-        const res = await fetch(`/api/notes/${note.id}`, {
-          method: "PUT",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ isPinned: !note.isPinned }),
-        });
-        const data = await res.json();
-        if (res.ok) {
-          setNotes((prev) =>
-            prev.map((n) => (n.id === note.id ? { ...data.note } : n)),
-          );
-        }
-      } catch {
-        // ignore
+    setActionError(null);
+    setBusyId(note.id);
+    try {
+      const res = await fetch(`/api/notes/${note.id}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ isPinned: !note.isPinned }),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        note?: NoteItem;
+        error?: string;
+      };
+      if (!res.ok || !data.note) {
+        throw new Error(data.error || "Failed to update pin status");
       }
-    });
+      const updatedNote = data.note;
+      setNotes((prev) =>
+        prev
+          .map((n) => (n.id === note.id ? { ...updatedNote } : n))
+          .sort((a, b) => {
+            if (a.isPinned !== b.isPinned) return a.isPinned ? -1 : 1;
+            return new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime();
+          }),
+      );
+      router.refresh();
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : "Failed to update note");
+    } finally {
+      setBusyId(null);
+    }
   };
 
   // Filter notes
@@ -156,6 +173,14 @@ export function NotesManager({ initialNotes, currentUserEmail }: NotesManagerPro
       </div>
 
       {/* Filter and Search Bar */}
+      {actionError && (
+        <div
+          role="alert"
+          className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs font-semibold text-rose-700"
+        >
+          {actionError}
+        </div>
+      )}
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         {/* Tab Filters */}
         <div className="flex flex-wrap gap-1.5 rounded-xl bg-surface-soft p-1.5 border border-outline/60">

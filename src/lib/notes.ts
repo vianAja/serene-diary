@@ -19,6 +19,25 @@ export class NoteStorageError extends Error {
   }
 }
 
+export class NoteForbiddenError extends Error {
+  constructor(message = "Forbidden: You do not have permission to modify this note.") {
+    super(message);
+    this.name = "NoteForbiddenError";
+  }
+}
+
+export class NoteNotFoundError extends Error {
+  constructor(message = "Note not found.") {
+    super(message);
+    this.name = "NoteNotFoundError";
+  }
+}
+
+export function escapePostgrestFilterValue(value: string): string {
+  const escaped = value.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
+  return `"${escaped}"`;
+}
+
 export interface NoteItem {
   id: string;
   userId: string;
@@ -71,9 +90,9 @@ export async function getNotesForUser(viewerEmail: string | null): Promise<NoteI
     if (!viewerEmail) {
       query = query.eq("visibility", "public");
     } else {
-      const normalized = viewerEmail.toLowerCase();
+      const normalized = viewerEmail.trim().toLowerCase();
       query = query.or(
-        `author_email.eq.${normalized},visibility.eq.public,visibility.eq.authenticated`,
+        `author_email.eq.${escapePostgrestFilterValue(normalized)},visibility.eq.public,visibility.eq.authenticated`,
       );
     }
 
@@ -218,11 +237,14 @@ export async function createNote(params: {
   const id = generateRandomNoteId();
   const now = new Date();
 
+  const normalizedUserId = params.userId.trim().toLowerCase();
+  const normalizedAuthorEmail = params.authorEmail.trim().toLowerCase();
+
   const newNote: NoteItem = {
     id,
-    userId: params.userId,
-    authorEmail: params.authorEmail.toLowerCase(),
-    authorName: params.authorName || params.authorEmail.split("@")[0],
+    userId: normalizedUserId,
+    authorEmail: normalizedAuthorEmail,
+    authorName: params.authorName?.trim() || normalizedAuthorEmail.split("@")[0],
     title: params.title.trim() || "Untitled Note",
     content: params.content || "",
     category: params.category?.trim() || "General",
@@ -234,26 +256,30 @@ export async function createNote(params: {
 
   const supabase = getSupabaseAdmin();
   if (supabase) {
-    const { error } = await supabase.from("notes").insert({
-      id: newNote.id,
-      user_id: newNote.userId,
-      author_email: newNote.authorEmail,
-      author_name: newNote.authorName,
-      title: newNote.title,
-      content: newNote.content,
-      category: newNote.category,
-      visibility: newNote.visibility,
-      is_pinned: newNote.isPinned,
-      created_at: now.toISOString(),
-      updated_at: now.toISOString(),
-    });
+    const { data, error } = await supabase
+      .from("notes")
+      .insert({
+        id: newNote.id,
+        user_id: newNote.userId,
+        author_email: newNote.authorEmail,
+        author_name: newNote.authorName,
+        title: newNote.title,
+        content: newNote.content,
+        category: newNote.category,
+        visibility: newNote.visibility,
+        is_pinned: newNote.isPinned,
+        created_at: now.toISOString(),
+        updated_at: now.toISOString(),
+      })
+      .select("*")
+      .single();
 
-    if (error) {
-      console.error("createNote Supabase error:", error.message);
+    if (error || !data) {
+      console.error("createNote Supabase error:", error?.message ?? "No row returned");
       throw new NoteStorageError();
     }
 
-    return newNote;
+    return mapSupabaseNote(data as Record<string, unknown>);
   }
 
   const db = getDb();
@@ -295,7 +321,9 @@ export async function updateNote(
 ): Promise<NoteItem> {
   const access = await getNoteById(id, viewerEmail);
   if (!access.canEdit || !access.note) {
-    throw new Error("Forbidden: You do not have permission to edit this note.");
+    throw new NoteForbiddenError(
+      "Forbidden: You do not have permission to edit this note.",
+    );
   }
 
   const now = new Date();
@@ -330,6 +358,7 @@ export async function updateNote(
         updated_at: now.toISOString(),
       })
       .eq("id", id)
+      .eq("author_email", access.note.authorEmail)
       .select("*")
       .limit(1);
 
@@ -338,7 +367,7 @@ export async function updateNote(
       throw new NoteStorageError();
     }
     if (!data || !data[0]) {
-      throw new Error("Note not found.");
+      throw new NoteNotFoundError();
     }
     return mapSupabaseNote(data[0] as Record<string, unknown>);
   }
@@ -362,11 +391,11 @@ export async function updateNote(
       .where(eq(notes.id, id))
       .returning();
     if (!rows[0]) {
-      throw new Error("Note not found.");
+      throw new NoteNotFoundError();
     }
     return { ...rows[0], visibility: rows[0].visibility as NoteVisibility };
   } catch (err) {
-    if (err instanceof Error && err.message === "Note not found.") throw err;
+    if (err instanceof NoteNotFoundError) throw err;
     console.error("updateNote DB error:", err);
     throw new NoteStorageError();
   }
@@ -375,7 +404,9 @@ export async function updateNote(
 export async function deleteNote(id: string, viewerEmail: string): Promise<boolean> {
   const access = await getNoteById(id, viewerEmail);
   if (!access.canEdit || !access.note) {
-    throw new Error("Forbidden: You do not have permission to delete this note.");
+    throw new NoteForbiddenError(
+      "Forbidden: You do not have permission to delete this note.",
+    );
   }
 
   const supabase = getSupabaseAdmin();
@@ -384,6 +415,7 @@ export async function deleteNote(id: string, viewerEmail: string): Promise<boole
       .from("notes")
       .delete()
       .eq("id", id)
+      .eq("author_email", access.note.authorEmail)
       .select("id");
 
     if (error) {
@@ -391,7 +423,7 @@ export async function deleteNote(id: string, viewerEmail: string): Promise<boole
       throw new NoteStorageError();
     }
     if (!data || data.length === 0) {
-      throw new Error("Note not found.");
+      throw new NoteNotFoundError();
     }
     return true;
   }
@@ -406,10 +438,10 @@ export async function deleteNote(id: string, viewerEmail: string): Promise<boole
       .delete(notes)
       .where(eq(notes.id, id))
       .returning({ id: notes.id });
-    if (!rows.length) throw new Error("Note not found.");
+    if (!rows.length) throw new NoteNotFoundError();
     return true;
   } catch (err) {
-    if (err instanceof Error && err.message === "Note not found.") throw err;
+    if (err instanceof NoteNotFoundError) throw err;
     console.error("deleteNote DB error:", err);
     throw new NoteStorageError();
   }

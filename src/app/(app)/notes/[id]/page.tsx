@@ -6,6 +6,8 @@ import { getNoteById, NoteStorageError } from "@/lib/notes";
 import type { NoteAccessResult } from "@/lib/notes";
 import { NoteViewOrEdit } from "@/components/note-view-or-edit";
 
+export const dynamic = "force-dynamic";
+
 export async function generateMetadata(props: {
   params: Promise<{ id: string }>;
 }) {
@@ -84,6 +86,7 @@ export default async function NoteDetailPage(props: {
 
   return (
     <NoteViewOrEdit
+      key={`${note.id}:${new Date(note.updatedAt).getTime()}`}
       initialNote={note}
       canEdit={canEdit}
       currentUserEmail={userId}

@@ -159,3 +159,21 @@ CREATE TABLE IF NOT EXISTS public.user_profiles (
   created_at timestamp with time zone NOT NULL DEFAULT now(),
   updated_at timestamp with time zone NOT NULL DEFAULT now()
 );
+
+-- ============================================================================
+-- Row Level Security (RLS) Hardening
+-- All Next.js Route Handlers access Supabase server-side using SUPABASE_SECRET_KEY
+-- (service role), which bypasses RLS. Enabling RLS with no anon/authenticated
+-- policies blocks unauthorized direct PostgREST access via SUPABASE_PUBLISHABLE_KEY.
+-- ============================================================================
+ALTER TABLE public.allowed_users ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.checklist_templates ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.template_checklist_items ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.daily_checklists ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.checklist_entries ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.scheduled_tasks ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.notes ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.kuliah_snapshots ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.kuliah_courses ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.kuliah_items ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.user_profiles ENABLE ROW LEVEL SECURITY;

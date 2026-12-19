@@ -1,5 +1,12 @@
-import { getDefaultOwnerEmail } from "@/lib/app-env";
+import { getDefaultOwnerEmail, isStagingMode } from "@/lib/app-env";
 import { getSupabaseAdmin } from "@/lib/supabase/server";
+
+export class KuliahItemNotFoundError extends Error {
+  constructor() {
+    super("Item kuliah tidak ditemukan di Supabase.");
+    this.name = "KuliahItemNotFoundError";
+  }
+}
 import type {
   CourseItemKind,
   CourseScheduleInfo,
@@ -698,8 +705,8 @@ export async function loadKuliahSnapshotFromSupabase(
     return exact;
   }
 
-  // Fallback to default owner's synced Kuliah data when signed in with a staging test account
-  if (primaryId !== ownerEmail) {
+  // Fallback to default owner's synced Kuliah data ONLY in staging mode
+  if (isStagingMode() && primaryId !== ownerEmail) {
     const ownerSnapshot = await loadKuliahSnapshotForExactUser(ownerEmail);
     if (ownerSnapshot) {
       return ownerSnapshot;
@@ -737,12 +744,10 @@ export async function toggleKuliahItemManualDone(
   }
 
   const ownerEmail = getDefaultOwnerEmail();
-  const candidateUsers = Array.from(
-    new Set([
-      (userId || ownerEmail).trim().toLowerCase(),
-      ownerEmail,
-    ]),
-  );
+  const normalizedUserId = (userId || ownerEmail).trim().toLowerCase();
+  const candidateUsers = isStagingMode()
+    ? Array.from(new Set([normalizedUserId, ownerEmail]))
+    : [normalizedUserId];
 
   const dedicated = await hasDedicatedKuliahTables();
   const nowIso = new Date().toISOString();
@@ -777,7 +782,7 @@ export async function toggleKuliahItemManualDone(
       }
     }
 
-    throw new Error("Item kuliah tidak ditemukan di Supabase.");
+    throw new KuliahItemNotFoundError();
   }
 
   // Compat mode
@@ -824,5 +829,5 @@ export async function toggleKuliahItemManualDone(
     }
   }
 
-  throw new Error("Item kuliah tidak ditemukan di Supabase.");
+  throw new KuliahItemNotFoundError();
 }

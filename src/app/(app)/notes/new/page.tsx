@@ -1,9 +1,9 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ArrowLeft, Save, X } from "lucide-react";
+import { ArrowLeft, Save } from "lucide-react";
 import type { NoteVisibility } from "@/lib/notes";
 
 export default function NewNotePage() {
@@ -14,33 +14,40 @@ export default function NewNotePage() {
   const [visibility, setVisibility] = useState<NoteVisibility>("private");
   const [isPinned, setIsPinned] = useState(false);
   const [errorMsg, setErrorMsg] = useState("");
-  const [isPending, startTransition] = useTransition();
+  const [isSaving, setIsSaving] = useState(false);
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSaving) return;
     if (!title.trim()) {
       setErrorMsg("Note title is required.");
       return;
     }
 
     setErrorMsg("");
+    setIsSaving(true);
 
-    startTransition(async () => {
-      try {
-        const res = await fetch("/api/notes", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ title, content, category, visibility, isPinned }),
-        });
-        const data = await res.json();
-        if (!res.ok) throw new Error(data.error || "Failed to create note");
-
-        // Redirect directly to the newly created note page
-        router.push(`/notes/${data.note.id}`);
-      } catch (err: unknown) {
-        setErrorMsg(err instanceof Error ? err.message : "Error creating note");
+    try {
+      const res = await fetch("/api/notes", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ title, content, category, visibility, isPinned }),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        note?: { id: string };
+        error?: string;
+      };
+      if (!res.ok || !data.note?.id) {
+        throw new Error(data.error || "Failed to create note");
       }
-    });
+
+      // Redirect directly to the newly created note page and refresh RSC cache
+      router.push(`/notes/${data.note.id}`);
+      router.refresh();
+    } catch (err: unknown) {
+      setErrorMsg(err instanceof Error ? err.message : "Error creating note");
+      setIsSaving(false);
+    }
   };
 
   return (
@@ -170,11 +177,11 @@ export default function NewNotePage() {
             </Link>
             <button
               type="submit"
-              disabled={isPending}
+              disabled={isSaving}
               className="inline-flex items-center gap-2 rounded-xl bg-primary px-5 py-2 text-sm font-semibold text-white shadow-sm hover:bg-primary/90 disabled:opacity-50"
             >
               <Save className="h-4 w-4" />
-              {isPending ? "Creating..." : "Create Note"}
+              {isSaving ? "Creating..." : "Create Note"}
             </button>
           </div>
         </form>

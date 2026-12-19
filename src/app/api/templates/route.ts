@@ -5,6 +5,8 @@ import {
   getTemplateLibrary,
 } from "@/lib/template-library";
 
+export const dynamic = "force-dynamic";
+
 export async function GET() {
   const userId = await getAuthorizedUserId();
 
@@ -13,7 +15,7 @@ export async function GET() {
   }
 
   const templates = await getTemplateLibrary(userId);
-  return NextResponse.json({ templates });
+  return NextResponse.json({ templates }, { headers: { "Cache-Control": "no-store" } });
 }
 
 export async function POST(request: Request) {
@@ -23,12 +25,15 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
-  const body = (await request.json()) as {
-    name?: string;
-    description?: string;
-  };
+  let body: { name?: unknown; description?: unknown };
+  try {
+    body = (await request.json()) as { name?: unknown; description?: unknown };
+  } catch {
+    return NextResponse.json({ error: "Invalid JSON payload." }, { status: 400 });
+  }
 
-  if (!body.name?.trim()) {
+  const name = typeof body.name === "string" ? body.name.trim() : "";
+  if (!name || name.length > 200) {
     return NextResponse.json(
       { error: "Template name is required." },
       { status: 400 },
@@ -37,11 +42,11 @@ export async function POST(request: Request) {
 
   const templates = await createTemplate(
     {
-      name: body.name,
-      description: body.description ?? "",
+      name,
+      description: typeof body.description === "string" ? body.description.slice(0, 1000) : "",
     },
     userId,
   );
 
-  return NextResponse.json({ templates });
+  return NextResponse.json({ templates }, { headers: { "Cache-Control": "no-store" } });
 }

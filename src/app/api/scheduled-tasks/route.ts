@@ -3,9 +3,13 @@ import { getAuthorizedUserId } from "@/lib/authorized-user";
 import {
   createScheduledTask,
   deleteScheduledTask,
-  getScheduledTasksForRange,
   getScheduledTasksByDate,
+  getScheduledTasksForRange,
 } from "@/lib/scheduled-tasks";
+
+export const dynamic = "force-dynamic";
+
+const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 export async function GET(request: Request) {
   const userId = await getAuthorizedUserId();
@@ -14,22 +18,34 @@ export async function GET(request: Request) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
-  const { searchParams } = new URL(request.url);
-  const taskDate = searchParams.get("date");
-  const startDate = searchParams.get("startDate");
-  const endDate = searchParams.get("endDate");
+  try {
+    const { searchParams } = new URL(request.url);
+    const taskDate = searchParams.get("date");
+    const startDate = searchParams.get("startDate");
+    const endDate = searchParams.get("endDate");
 
-  if (startDate && endDate) {
-    const tasks = await getScheduledTasksForRange(startDate, endDate, userId);
-    return NextResponse.json({ tasks });
+    if (startDate && endDate) {
+      if (!ISO_DATE_RE.test(startDate) || !ISO_DATE_RE.test(endDate)) {
+        return NextResponse.json({ error: "Invalid date range format." }, { status: 400 });
+      }
+      const tasks = await getScheduledTasksForRange(startDate, endDate, userId);
+      return NextResponse.json({ tasks }, { headers: { "Cache-Control": "no-store" } });
+    }
+
+    if (!taskDate) {
+      return NextResponse.json({ tasks: [] }, { headers: { "Cache-Control": "no-store" } });
+    }
+
+    if (!ISO_DATE_RE.test(taskDate)) {
+      return NextResponse.json({ error: "Invalid date format." }, { status: 400 });
+    }
+
+    const tasks = await getScheduledTasksByDate(taskDate, userId);
+    return NextResponse.json({ tasks }, { headers: { "Cache-Control": "no-store" } });
+  } catch (error) {
+    console.error("GET /api/scheduled-tasks error:", error);
+    return NextResponse.json({ error: "Failed to load scheduled tasks." }, { status: 500 });
   }
-
-  if (!taskDate) {
-    return NextResponse.json({ tasks: [] });
-  }
-
-  const tasks = await getScheduledTasksByDate(taskDate, userId);
-  return NextResponse.json({ tasks });
 }
 
 export async function POST(request: Request) {
@@ -39,33 +55,49 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
-  const body = (await request.json()) as {
-    title?: string;
-    description?: string;
-    category?: string;
-    taskDate?: string;
-    window?: string;
+  let body: {
+    title?: unknown;
+    description?: unknown;
+    category?: unknown;
+    taskDate?: unknown;
+    window?: unknown;
   };
+  try {
+    body = (await request.json()) as typeof body;
+  } catch {
+    return NextResponse.json({ error: "Invalid JSON payload." }, { status: 400 });
+  }
 
-  if (!body.title?.trim() || !body.taskDate?.trim()) {
+  const title = typeof body.title === "string" ? body.title.trim() : "";
+  const taskDate = typeof body.taskDate === "string" ? body.taskDate.trim().slice(0, 10) : "";
+
+  if (!title || title.length > 300 || !ISO_DATE_RE.test(taskDate)) {
     return NextResponse.json(
-      { error: "Title and date are required." },
+      { error: "Title and valid YYYY-MM-DD date are required." },
       { status: 400 },
     );
   }
 
-  const tasks = await createScheduledTask(
-    {
-      title: body.title,
-      description: body.description ?? "",
-      category: body.category,
-      taskDate: body.taskDate,
-      window: body.window,
-    },
-    userId,
-  );
+  try {
+    const tasks = await createScheduledTask(
+      {
+        title,
+        description: typeof body.description === "string" ? body.description.slice(0, 1000) : "",
+        category: typeof body.category === "string" ? body.category.slice(0, 100) : undefined,
+        taskDate,
+        window: typeof body.window === "string" ? body.window.slice(0, 100) : undefined,
+      },
+      userId,
+    );
 
-  return NextResponse.json({ tasks }, { status: 201 });
+    return NextResponse.json(
+      { tasks },
+      { status: 201, headers: { "Cache-Control": "no-store" } },
+    );
+  } catch (error) {
+    console.error("POST /api/scheduled-tasks error:", error);
+    return NextResponse.json({ error: "Failed to create scheduled task." }, { status: 500 });
+  }
 }
 
 export async function DELETE(request: Request) {
@@ -76,12 +108,17 @@ export async function DELETE(request: Request) {
   }
 
   const { searchParams } = new URL(request.url);
-  const id = searchParams.get("id");
+  const id = searchParams.get("id")?.trim();
 
-  if (!id) {
+  if (!id || id.length > 256) {
     return NextResponse.json({ error: "Task id is required." }, { status: 400 });
   }
 
-  await deleteScheduledTask(id, userId);
-  return NextResponse.json({ ok: true });
+  try {
+    await deleteScheduledTask(id, userId);
+    return NextResponse.json({ ok: true }, { headers: { "Cache-Control": "no-store" } });
+  } catch (error) {
+    console.error("DELETE /api/scheduled-tasks error:", error);
+    return NextResponse.json({ error: "Failed to delete scheduled task." }, { status: 500 });
+  }
 }

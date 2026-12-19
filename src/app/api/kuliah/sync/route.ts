@@ -1,94 +1,112 @@
-import fs from "node:fs";
-import path from "node:path";
 import { NextResponse } from "next/server";
+import { isEmailAllowed } from "@/lib/allowed-users";
 import { getDefaultOwnerEmail } from "@/lib/app-env";
-import { getAuthorizedUserId } from "@/lib/authorized-user";
 import {
   loadKuliahSnapshotFromSupabase,
   syncEdlinkSnapshotToSupabase,
 } from "@/lib/kuliah-storage";
-import type { EdlinkStatusSnapshot } from "@/lib/kuliah-types";
+import {
+  validateEdlinkSnapshotPayload,
+  verifyKuliahSyncSecret,
+} from "@/lib/kuliah-sync-security";
 
-const DEFAULT_EDLINK_PATH =
-  process.env.KULIAH_STATUS_JSON_PATH ||
-  "C:\\Users\\AkaruiShiro\\Documents\\workspace\\Kuliah\\scripts\\edlink_status.json";
+export const dynamic = "force-dynamic";
 
-function hasValidSyncSecret(request: Request): boolean {
-  const expected = process.env.KULIAH_SYNC_SECRET?.trim();
-  if (!expected) return false;
-
-  const headerSecret = request.headers.get("x-sync-secret")?.trim();
-  if (headerSecret && headerSecret === expected) {
-    return true;
-  }
-
-  const authHeader = request.headers.get("authorization")?.trim() ?? "";
-  if (authHeader.toLowerCase().startsWith("bearer ")) {
-    return authHeader.slice(7).trim() === expected;
-  }
-
-  return false;
-}
+const MAX_BODY_BYTES = 2 * 1024 * 1024; // 2 MB
 
 export async function POST(request: Request) {
-  const secretAuthorized = hasValidSyncSecret(request);
-  const sessionUserId = secretAuthorized ? null : await getAuthorizedUserId();
+  const authResult = verifyKuliahSyncSecret(request.headers);
+  if (!authResult.ok) {
+    return NextResponse.json(
+      { error: authResult.error },
+      { status: authResult.status, headers: { "Cache-Control": "no-store" } },
+    );
+  }
 
-  if (!secretAuthorized && !sessionUserId) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  const contentType = request.headers.get("content-type")?.toLowerCase() ?? "";
+  if (!contentType.includes("application/json")) {
+    return NextResponse.json(
+      { error: "Content-Type harus application/json." },
+      { status: 415, headers: { "Cache-Control": "no-store" } },
+    );
+  }
+
+  const contentLengthHeader = request.headers.get("content-length");
+  if (contentLengthHeader) {
+    const contentLength = Number(contentLengthHeader);
+    if (Number.isFinite(contentLength) && contentLength > MAX_BODY_BYTES) {
+      return NextResponse.json(
+        { error: "Payload melebihi batas ukuran maksimal." },
+        { status: 413, headers: { "Cache-Control": "no-store" } },
+      );
+    }
+  }
+
+  let rawText: string;
+  try {
+    rawText = await request.text();
+  } catch {
+    return NextResponse.json(
+      { error: "Gagal membaca body request." },
+      { status: 400, headers: { "Cache-Control": "no-store" } },
+    );
+  }
+
+  if (Buffer.byteLength(rawText, "utf8") > MAX_BODY_BYTES) {
+    return NextResponse.json(
+      { error: "Payload melebihi batas ukuran maksimal." },
+      { status: 413, headers: { "Cache-Control": "no-store" } },
+    );
+  }
+
+  let parsedBody: unknown;
+  try {
+    parsedBody = JSON.parse(rawText);
+  } catch {
+    return NextResponse.json(
+      { error: "Body request bukan JSON yang valid." },
+      { status: 400, headers: { "Cache-Control": "no-store" } },
+    );
+  }
+
+  const validation = validateEdlinkSnapshotPayload(parsedBody);
+  if (!validation.ok) {
+    return NextResponse.json(
+      { error: validation.error },
+      { status: 400, headers: { "Cache-Control": "no-store" } },
+    );
   }
 
   try {
-    const body = (await request.json().catch(() => ({}))) as Partial<
-      EdlinkStatusSnapshot & { fromFile?: boolean; userId?: string }
-    >;
+    const defaultOwner = getDefaultOwnerEmail();
+    const targetUserId = validation.targetUserId ?? defaultOwner;
 
-    const targetUserId =
-      (secretAuthorized && body.userId ? body.userId : sessionUserId) ||
-      getDefaultOwnerEmail();
-
-    let snapshot: EdlinkStatusSnapshot;
-
-    if (Array.isArray(body.courses)) {
-      snapshot = body as EdlinkStatusSnapshot;
-    } else if (body.fromFile) {
-      const resolved = path.resolve(/*turbopackIgnore: true*/ DEFAULT_EDLINK_PATH);
-      if (!fs.existsSync(/*turbopackIgnore: true*/ resolved)) {
-        return NextResponse.json(
-          {
-            error: `File edlink_status.json tidak ditemukan di server lokal (${resolved}).`,
-          },
-          { status: 404 },
-        );
-      }
-      snapshot = JSON.parse(
-        fs.readFileSync(/*turbopackIgnore: true*/ resolved, "utf8"),
-      ) as EdlinkStatusSnapshot;
-    } else {
+    if (targetUserId !== defaultOwner && !(await isEmailAllowed(targetUserId))) {
       return NextResponse.json(
-        {
-          error:
-            "Kirim payload JSON EdlinkStatusSnapshot (dengan array 'courses') atau { fromFile: true }.",
-        },
-        { status: 400 },
+        { error: "Target userId tidak terdaftar pada allowlist workspace." },
+        { status: 403, headers: { "Cache-Control": "no-store" } },
       );
     }
 
-    // Sync into default owner account so weekly/schedule views stay unified
-    const syncOwner =
-      targetUserId === getDefaultOwnerEmail() ? targetUserId : getDefaultOwnerEmail();
-    const result = await syncEdlinkSnapshotToSupabase(snapshot, syncOwner);
+    const result = await syncEdlinkSnapshotToSupabase(
+      validation.snapshot,
+      targetUserId,
+    );
     const updatedSnapshot = await loadKuliahSnapshotFromSupabase(targetUserId);
 
-    return NextResponse.json({
-      ok: true,
-      result,
-      snapshot: updatedSnapshot,
-    });
+    return NextResponse.json(
+      {
+        ok: true,
+        result,
+        snapshot: updatedSnapshot,
+      },
+      { headers: { "Cache-Control": "no-store" } },
+    );
   } catch (error) {
-    const message =
-      error instanceof Error ? error.message : "Sinkronisasi kuliah gagal.";
     console.error("POST /api/kuliah/sync error:", error);
-    return NextResponse.json({ error: message }, { status: 500 });
+    return NextResponse.json(
+      { error: "Sinkronisasi kuliah gagal. Periksa log server." },
+      { status: 500, headers: { "Cache-Control": "no-store" } },
+    );
   }
 }

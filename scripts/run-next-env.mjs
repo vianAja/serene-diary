@@ -40,6 +40,23 @@ for (const filePath of envFiles) {
 mergedEnv.APP_ENV = modeArg;
 mergedEnv.NEXT_PUBLIC_APP_ENV = modeArg;
 
+// Keep NEXTAUTH_URL and AUTH_URL aligned for NextAuth v4 compatibility
+const resolvedAuthUrl = (mergedEnv.NEXTAUTH_URL || mergedEnv.AUTH_URL || "").trim();
+if (resolvedAuthUrl) {
+  mergedEnv.NEXTAUTH_URL = resolvedAuthUrl;
+  mergedEnv.AUTH_URL = resolvedAuthUrl;
+}
+
+// NextAuth v4 detectOrigin() treats AUTH_TRUST_HOST=true without x-forwarded-proto
+// as https://, which breaks http://localhost OAuth redirect_uri during local runs.
+if (
+  mergedEnv.VERCEL !== "1" &&
+  resolvedAuthUrl.toLowerCase().startsWith("http://") &&
+  mergedEnv.AUTH_TRUST_HOST
+) {
+  delete mergedEnv.AUTH_TRUST_HOST;
+}
+
 const nextBin = path.join(cwd, "node_modules", "next", "dist", "bin", "next");
 const child = spawn(process.execPath, [nextBin, commandArg, ...restArgs], {
   cwd,

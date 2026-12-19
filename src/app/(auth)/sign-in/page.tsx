@@ -13,19 +13,37 @@ type SignInPageProps = {
 };
 
 function getErrorMessage(error: string | undefined) {
-  if (error === "AccessDenied") {
-    return "Akses ditolak. Akun Anda belum terdaftar pada allowlist workspace.";
+  switch (error) {
+    case "AccessDenied":
+      return "Akses ditolak. Akun Anda belum terdaftar pada allowlist workspace.";
+    case "MissingEmail":
+      return "Akun Google tidak mengembalikan alamat email yang valid.";
+    case "EmailNotVerified":
+      return "Email pada akun Google Anda belum terverifikasi.";
+    case "PasswordAuthDisabled":
+      return "Login username/password tidak tersedia di mode production. Gunakan Google SSO.";
+    case "OAuthSignin":
+      return "Gagal memulai proses login Google SSO. Periksa konfigurasi OAuth dan coba lagi.";
+    case "OAuthCallback":
+      return "Verifikasi callback Google SSO gagal. Periksa GOOGLE_CLIENT_SECRET, Authorized Redirect URI, dan cookie browser.";
+    case "OAuthCreateAccount":
+      return "Gagal membuat sesi akun dari Google SSO.";
+    case "OAuthAccountNotLinked":
+      return "Akun Google ini belum tertaut dengan metode autentikasi yang digunakan sebelumnya.";
+    case "Callback":
+      return "Terjadi kendala saat memproses callback Google SSO (atau izin akses dibatalkan).";
+    case "Configuration":
+      return "Konfigurasi autentikasi server belum lengkap (periksa AUTH_SECRET / NEXTAUTH_SECRET dan kredensial Google).";
+    case "GoogleNotConfigured":
+      return "Google SSO belum dikonfigurasi. Atur GOOGLE_CLIENT_ID dan GOOGLE_CLIENT_SECRET.";
+    case "SessionRequired":
+      return "Sesi Anda diperlukan untuk mengakses halaman tersebut. Silakan login kembali.";
+    case undefined:
+    case "":
+      return null;
+    default:
+      return `Autentikasi gagal (${error}). Silakan coba lagi.`;
   }
-
-  if (error === "MissingEmail") {
-    return "Akun Google tidak mengembalikan alamat email yang valid.";
-  }
-
-  if (error === "PasswordAuthDisabled") {
-    return "Login username/password tidak tersedia di mode production. Gunakan Google SSO.";
-  }
-
-  return null;
 }
 
 export default async function SignInPage({ searchParams }: SignInPageProps) {
@@ -89,15 +107,21 @@ export default async function SignInPage({ searchParams }: SignInPageProps) {
                   label={
                     googleConfigured
                       ? "Continue with Google"
-                      : "Continue with Google (SSO)"
+                      : "Google SSO (Belum Dikonfigurasi)"
                   }
+                  disabled={!googleConfigured}
                   className="rounded-[12px] border-outline/80 py-3.5 text-sm font-medium"
                 />
               </>
             ) : (
               <>
                 <GoogleSignInButton
-                  label="Continue with Google"
+                  label={
+                    googleConfigured
+                      ? "Continue with Google"
+                      : "Google SSO (Belum Dikonfigurasi)"
+                  }
+                  disabled={!googleConfigured}
                   className="rounded-[12px] border-outline/80 py-4 text-base font-medium"
                 />
 
@@ -113,6 +137,15 @@ export default async function SignInPage({ searchParams }: SignInPageProps) {
                 </p>
               </>
             )}
+
+            {!googleConfigured ? (
+              <div className="rounded-[14px] border border-amber-200 bg-amber-50 px-4 py-3 text-xs leading-5 text-amber-800">
+                Kredensial Google SSO belum aktif pada environment ini. Isi{" "}
+                <code className="font-semibold">GOOGLE_CLIENT_ID</code> dan{" "}
+                <code className="font-semibold">GOOGLE_CLIENT_SECRET</code>{" "}
+                lalu restart server.
+              </div>
+            ) : null}
 
             {errorMessage ? (
               <div className="rounded-[14px] border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">

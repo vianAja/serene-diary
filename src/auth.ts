@@ -3,12 +3,20 @@ import CredentialsProvider from "next-auth/providers/credentials";
 import Google from "next-auth/providers/google";
 import { isEmailAllowed } from "@/lib/allowed-users";
 import { isPasswordAuthEnabled } from "@/lib/app-env";
+import {
+  createAuthCallbacks,
+  resolveAuthSecret,
+  resolveGoogleCredentials,
+  resolveUseSecureCookies,
+} from "@/lib/auth-config";
 import { authenticateWithSupabasePassword } from "@/lib/supabase-auth";
+
+const googleCredentials = resolveGoogleCredentials();
 
 const providers: NextAuthOptions["providers"] = [
   Google({
-    clientId: process.env.GOOGLE_CLIENT_ID || "dummy-google-client-id",
-    clientSecret: process.env.GOOGLE_CLIENT_SECRET || "dummy-google-client-secret",
+    clientId: googleCredentials.clientId,
+    clientSecret: googleCredentials.clientSecret,
     authorization: {
       params: {
         prompt: "consent",
@@ -47,14 +55,11 @@ if (isPasswordAuthEnabled()) {
   );
 }
 
-const nextAuthUrl = process.env.NEXTAUTH_URL || process.env.AUTH_URL || "";
-const useSecureCookies = nextAuthUrl.startsWith("https://");
+const useSecureCookies = resolveUseSecureCookies();
+const resolvedAuthSecret = resolveAuthSecret();
 
 export const authOptions: NextAuthOptions = {
-  secret:
-    process.env.AUTH_SECRET ||
-    process.env.NEXTAUTH_SECRET ||
-    "serene-diary-default-auth-secret-do-not-use-in-real-production",
+  secret: resolvedAuthSecret,
   useSecureCookies,
   pages: {
     signIn: "/sign-in",
@@ -64,45 +69,8 @@ export const authOptions: NextAuthOptions = {
     strategy: "jwt",
   },
   providers,
-  callbacks: {
-    async signIn({ user, profile, account }) {
-      if (account?.provider === "credentials" && !isPasswordAuthEnabled()) {
-        return "/sign-in?error=PasswordAuthDisabled";
-      }
-
-      const email = user.email?.toLowerCase() ?? profile?.email?.toLowerCase();
-
-      if (!email) {
-        return "/sign-in?error=MissingEmail";
-      }
-
-      return true;
-    },
-    async jwt({ token, user, profile, account }) {
-      const email =
-        user?.email?.toLowerCase() ??
-        (typeof token.email === "string" ? token.email.toLowerCase() : undefined) ??
-        (typeof profile?.email === "string" ? profile.email.toLowerCase() : undefined);
-
-      if (account?.provider) {
-        token.authProvider = account.provider;
-      }
-
-      if (email) {
-        token.email = email;
-        token.isAllowed = await isEmailAllowed(email);
-      } else {
-        token.isAllowed = false;
-      }
-
-      return token;
-    },
-    async session({ session, token }) {
-      session.user = {
-        ...session.user,
-        email: typeof token.email === "string" ? token.email : session.user?.email,
-      };
-      return session;
-    },
-  },
+  callbacks: createAuthCallbacks({
+    isEmailAllowed,
+    isPasswordAuthEnabled,
+  }),
 };

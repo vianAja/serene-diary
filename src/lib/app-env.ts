@@ -24,9 +24,26 @@ export function isPasswordAuthEnabled(): boolean {
   return isStagingMode();
 }
 
+export function getGoogleOAuthEnv(): {
+  clientId: string;
+  clientSecret: string;
+} {
+  const clientId = (
+    process.env.GOOGLE_CLIENT_ID ??
+    process.env.AUTH_GOOGLE_ID ??
+    ""
+  ).trim();
+  const clientSecret = (
+    process.env.GOOGLE_CLIENT_SECRET ??
+    process.env.AUTH_GOOGLE_SECRET ??
+    ""
+  ).trim();
+
+  return { clientId, clientSecret };
+}
+
 export function isGoogleAuthConfigured(): boolean {
-  const clientId = process.env.GOOGLE_CLIENT_ID?.trim() ?? "";
-  const clientSecret = process.env.GOOGLE_CLIENT_SECRET?.trim() ?? "";
+  const { clientId, clientSecret } = getGoogleOAuthEnv();
 
   if (!clientId || !clientSecret) {
     return false;
@@ -35,7 +52,8 @@ export function isGoogleAuthConfigured(): boolean {
   return (
     !clientId.startsWith("dummy") &&
     !clientSecret.startsWith("dummy") &&
-    clientId !== "your-google-client-id"
+    clientId !== "your-google-client-id" &&
+    clientSecret !== "your-google-client-secret"
   );
 }
 

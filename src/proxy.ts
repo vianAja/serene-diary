@@ -1,6 +1,10 @@
 import type { NextRequest } from "next/server";
 import { NextResponse } from "next/server";
 import { getToken } from "next-auth/jwt";
+import {
+  resolveAuthSecret,
+  shouldProxyUseSecureCookie,
+} from "@/lib/auth-config";
 
 const publicRoutes = ["/sign-in", "/login", "/auth/google/callback", "/mock"];
 
@@ -13,33 +17,26 @@ export async function proxy(request: NextRequest) {
     return NextResponse.next();
   }
 
-  const secret =
-    process.env.AUTH_SECRET ||
-    process.env.NEXTAUTH_SECRET ||
-    "serene-diary-default-auth-secret-do-not-use-in-real-production";
+  const secret = resolveAuthSecret();
 
   let token = null;
-  try {
-    const isHttps =
-      nextUrl.protocol === "https:" ||
-      request.headers.get("x-forwarded-proto") === "https" ||
-      process.env.NODE_ENV === "production";
+  if (!secret) {
+    console.error("AUTH_SECRET / NEXTAUTH_SECRET is not configured in production.");
+  } else {
+    try {
+      const useSecureCookie = shouldProxyUseSecureCookie({
+        requestProtocol: nextUrl.protocol,
+        forwardedProto: request.headers.get("x-forwarded-proto"),
+      });
 
-    token = await getToken({
-      req: request,
-      secret,
-      secureCookie: isHttps,
-    });
-
-    if (!token) {
       token = await getToken({
         req: request,
         secret,
-        secureCookie: false,
+        secureCookie: useSecureCookie,
       });
+    } catch (error) {
+      console.error("proxy getToken error:", error);
     }
-  } catch (error) {
-    console.error("proxy getToken error:", error);
   }
 
   const isAuthPage = pathname === "/sign-in" || pathname === "/login";

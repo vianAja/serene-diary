@@ -29,6 +29,12 @@ test("enables password auth in stg mode and blocks it in prod mode", () => {
     process.env.APP_ENV = "prod";
     assert.equal(getAppEnv(), "prod");
     assert.equal(isPasswordAuthEnabled(), false);
+
+    // Server-side APP_ENV must NOT be overridden by NEXT_PUBLIC_APP_ENV (F-06)
+    delete process.env.APP_ENV;
+    process.env.NEXT_PUBLIC_APP_ENV = "stg";
+    assert.equal(getAppEnv(), "prod");
+    assert.equal(isPasswordAuthEnabled(), false);
   } finally {
     if (prevAppEnv === undefined) delete process.env.APP_ENV;
     else process.env.APP_ENV = prevAppEnv;

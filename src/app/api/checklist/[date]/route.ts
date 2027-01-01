@@ -13,6 +13,7 @@ import {
 export const dynamic = "force-dynamic";
 
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+const CHECKLIST_ID_RE = /^[A-Za-z0-9._:-]{1,256}$/;
 
 // GET /api/checklist/[date] — returns daily entries + Mon-Sun WIB weeklyEntriesByDate
 export async function GET(
@@ -80,9 +81,9 @@ export async function PATCH(
     }
 
     const id = typeof body.id === "string" ? body.id.trim() : "";
-    if (!id || id.length > 256 || typeof body.completed !== "boolean") {
+    if (!CHECKLIST_ID_RE.test(id) || typeof body.completed !== "boolean") {
       return NextResponse.json(
-        { error: "id and completed (boolean) are required" },
+        { error: "Valid id (alphanumeric/._:-) and completed (boolean) are required" },
         { status: 400 },
       );
     }

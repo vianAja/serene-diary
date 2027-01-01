@@ -323,7 +323,8 @@ export async function upsertChecklistEntry(
       const { data: existing } = await supabase
         .from("checklist_entries")
         .select("id")
-        .or(`id.eq.${rowId},and(checklist_id.eq.${checklist.id},id.eq.${entryId})`)
+        .eq("checklist_id", checklist.id)
+        .in("id", [rowId, entryId])
         .limit(1);
 
       if (existing && existing.length > 0) {
@@ -335,7 +336,8 @@ export async function upsertChecklistEntry(
             completed,
             completed_at: completed ? now : null,
           })
-          .eq("id", existing[0].id);
+          .eq("id", existing[0].id)
+          .eq("checklist_id", checklist.id);
 
         if (updErr) {
           console.error("upsertChecklistEntry Supabase update error:", updErr.message);
@@ -388,12 +390,9 @@ export async function upsertChecklistEntry(
       .select()
       .from(checklistEntries)
       .where(
-        or(
-          eq(checklistEntries.id, rowId),
-          and(
-            eq(checklistEntries.checklistId, checklist.id),
-            eq(checklistEntries.id, entryId),
-          ),
+        and(
+          eq(checklistEntries.checklistId, checklist.id),
+          or(eq(checklistEntries.id, rowId), eq(checklistEntries.id, entryId)),
         ),
       )
       .limit(1);
@@ -407,7 +406,12 @@ export async function upsertChecklistEntry(
           completed,
           completedAt: completed ? now : null,
         })
-        .where(eq(checklistEntries.id, existing[0].id));
+        .where(
+          and(
+            eq(checklistEntries.id, existing[0].id),
+            eq(checklistEntries.checklistId, checklist.id),
+          ),
+        );
     } else {
       await db.insert(checklistEntries).values({
         id: rowId,

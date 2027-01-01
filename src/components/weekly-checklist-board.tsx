@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useMemo, useState, useTransition } from "react";
+import { sanitizeMarkdownUrl } from "@/lib/markdown-security";
 import {
   BookOpenText,
   CalendarClock,
@@ -610,11 +611,11 @@ export function WeeklyChecklistBoard({
                           ? `Selesai (${completedCount}/${totalCount})`
                           : `${pendingCount} belum`}
                     </span>
-                    {course.url ? (
+                    {sanitizeMarkdownUrl(course.url, "image") ? (
                       <a
-                        href={course.url}
+                        href={sanitizeMarkdownUrl(course.url, "image")!}
                         target="_blank"
-                        rel="noreferrer"
+                        rel="noopener noreferrer"
                         className="inline-flex items-center gap-1 text-[11px] font-semibold text-primary hover:underline"
                       >
                         <span>Edlink</span>
@@ -700,11 +701,11 @@ export function WeeklyChecklistBoard({
                             ) : null}
                           </div>
 
-                          {item.url ? (
+                          {sanitizeMarkdownUrl(item.url, "image") ? (
                             <a
-                              href={item.url}
+                              href={sanitizeMarkdownUrl(item.url, "image")!}
                               target="_blank"
-                              rel="noreferrer"
+                              rel="noopener noreferrer"
                               aria-label={`Buka ${item.title} di Edlink`}
                               className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-outline/70 text-muted hover:border-primary hover:text-primary"
                             >

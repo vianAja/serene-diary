@@ -1,10 +1,6 @@
 import { NextResponse } from "next/server";
-import { isEmailAllowed } from "@/lib/allowed-users";
 import { getDefaultOwnerEmail } from "@/lib/app-env";
-import {
-  loadKuliahSnapshotFromSupabase,
-  syncEdlinkSnapshotToSupabase,
-} from "@/lib/kuliah-storage";
+import { syncEdlinkSnapshotToSupabase } from "@/lib/kuliah-storage";
 import {
   validateEdlinkSnapshotPayload,
   verifyKuliahSyncOriginAndHost,
@@ -24,10 +20,58 @@ function buildSyncHeaders(allowedOrigin: string | null): Record<string, string> 
   if (allowedOrigin) {
     headers["Access-Control-Allow-Origin"] = allowedOrigin;
     headers["Access-Control-Allow-Methods"] = "POST, OPTIONS";
-    headers["Access-Control-Allow-Headers"] = "Content-Type, Authorization, X-Sync-Secret";
+    headers["Access-Control-Allow-Headers"] =
+      "Content-Type, Authorization, X-Sync-Secret";
     headers["Access-Control-Max-Age"] = "600";
   }
   return headers;
+}
+
+class PayloadTooLargeError extends Error {
+  constructor() {
+    super("Payload melebihi batas ukuran maksimal.");
+    this.name = "PayloadTooLargeError";
+  }
+}
+
+/**
+ * Reads request body incrementally with a hard byte cutoff (F-20),
+ * preventing memory exhaustion on chunked requests without Content-Length.
+ */
+async function readBoundedRequestText(
+  request: Request,
+  maxBytes: number,
+): Promise<string> {
+  if (!request.body) {
+    return "";
+  }
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let totalBytes = 0;
+
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value) {
+        totalBytes += value.byteLength;
+        if (totalBytes > maxBytes) {
+          await reader.cancel().catch(() => {});
+          throw new PayloadTooLargeError();
+        }
+        chunks.push(value);
+      }
+    }
+  } finally {
+    reader.releaseLock();
+  }
+
+  return Buffer.concat(chunks, totalBytes).toString("utf8");
+}
+
+function resolveAllowedSyncTargetEmail(): string {
+  const configured = process.env.KULIAH_SYNC_TARGET_EMAIL?.trim().toLowerCase();
+  return configured || getDefaultOwnerEmail();
 }
 
 export async function OPTIONS(request: Request) {
@@ -74,7 +118,7 @@ export async function POST(request: Request) {
   if (!contentType.includes("application/json")) {
     return NextResponse.json(
       { error: "Content-Type harus application/json." },
-      { status: 415, headers: { "Cache-Control": "no-store" } },
+      { status: 415, headers: responseHeaders },
     );
   }
 
@@ -84,25 +128,24 @@ export async function POST(request: Request) {
     if (Number.isFinite(contentLength) && contentLength > MAX_BODY_BYTES) {
       return NextResponse.json(
         { error: "Payload melebihi batas ukuran maksimal." },
-        { status: 413, headers: { "Cache-Control": "no-store" } },
+        { status: 413, headers: responseHeaders },
       );
     }
   }
 
   let rawText: string;
   try {
-    rawText = await request.text();
-  } catch {
+    rawText = await readBoundedRequestText(request, MAX_BODY_BYTES);
+  } catch (error) {
+    if (error instanceof PayloadTooLargeError) {
+      return NextResponse.json(
+        { error: error.message },
+        { status: 413, headers: responseHeaders },
+      );
+    }
     return NextResponse.json(
       { error: "Gagal membaca body request." },
-      { status: 400, headers: { "Cache-Control": "no-store" } },
-    );
-  }
-
-  if (Buffer.byteLength(rawText, "utf8") > MAX_BODY_BYTES) {
-    return NextResponse.json(
-      { error: "Payload melebihi batas ukuran maksimal." },
-      { status: 413, headers: { "Cache-Control": "no-store" } },
+      { status: 400, headers: responseHeaders },
     );
   }
 
@@ -112,7 +155,7 @@ export async function POST(request: Request) {
   } catch {
     return NextResponse.json(
       { error: "Body request bukan JSON yang valid." },
-      { status: 400, headers: { "Cache-Control": "no-store" } },
+      { status: 400, headers: responseHeaders },
     );
   }
 
@@ -120,18 +163,19 @@ export async function POST(request: Request) {
   if (!validation.ok) {
     return NextResponse.json(
       { error: validation.error },
-      { status: 400, headers: { "Cache-Control": "no-store" } },
+      { status: 400, headers: responseHeaders },
     );
   }
 
   try {
-    const defaultOwner = getDefaultOwnerEmail();
-    const targetUserId = validation.targetUserId ?? defaultOwner;
+    // Strictly scope sync target to KULIAH_SYNC_TARGET_EMAIL or default owner (F-08)
+    const allowedTargetEmail = resolveAllowedSyncTargetEmail();
+    const targetUserId = validation.targetUserId ?? allowedTargetEmail;
 
-    if (targetUserId !== defaultOwner && !(await isEmailAllowed(targetUserId))) {
+    if (targetUserId !== allowedTargetEmail) {
       return NextResponse.json(
-        { error: "Target userId tidak terdaftar pada allowlist workspace." },
-        { status: 403, headers: { "Cache-Control": "no-store" } },
+        { error: "Target userId tidak diizinkan untuk endpoint sinkronisasi ini." },
+        { status: 403, headers: responseHeaders },
       );
     }
 
@@ -139,13 +183,12 @@ export async function POST(request: Request) {
       validation.snapshot,
       targetUserId,
     );
-    const updatedSnapshot = await loadKuliahSnapshotFromSupabase(targetUserId);
 
+    // Return summary result only — do not echo full snapshot payload (F-08)
     return NextResponse.json(
       {
         ok: true,
         result,
-        snapshot: updatedSnapshot,
       },
       { headers: responseHeaders },
     );

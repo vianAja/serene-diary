@@ -6,7 +6,11 @@ import {
   shouldProxyUseSecureCookie,
 } from "@/lib/auth-config";
 
-const publicRoutes = ["/sign-in", "/login", "/auth/google/callback", "/mock"];
+const publicRoutes = ["/sign-in", "/login", "/auth/google/callback"];
+
+function matchesRouteSegment(pathname: string, route: string): boolean {
+  return pathname === route || pathname.startsWith(`${route}/`);
+}
 
 export async function proxy(request: NextRequest) {
   const { nextUrl } = request;
@@ -21,7 +25,7 @@ export async function proxy(request: NextRequest) {
 
   let token = null;
   if (!secret) {
-    console.error("AUTH_SECRET / NEXTAUTH_SECRET is not configured in production.");
+    console.error("AUTH_SECRET / NEXTAUTH_SECRET is not configured.");
   } else {
     try {
       const useSecureCookie = shouldProxyUseSecureCookie({
@@ -39,7 +43,9 @@ export async function proxy(request: NextRequest) {
     }
   }
 
-  const isAuthPage = pathname === "/sign-in" || pathname === "/login";
+  const isAuthPage =
+    matchesRouteSegment(pathname, "/sign-in") ||
+    matchesRouteSegment(pathname, "/login");
 
   if (isAuthPage) {
     if (token?.email) {
@@ -50,9 +56,19 @@ export async function proxy(request: NextRequest) {
 
   const isPublicShareRoute = /^\/share\/[A-Za-z0-9_-]+$/.test(pathname);
   const isPublicRoute =
-    publicRoutes.some((route) => pathname.startsWith(route)) || isPublicShareRoute;
+    publicRoutes.some((route) => matchesRouteSegment(pathname, route)) ||
+    isPublicShareRoute;
 
   if (isPublicRoute) {
+    return NextResponse.next();
+  }
+
+  const isMockRoute = matchesRouteSegment(pathname, "/mock");
+  if (isMockRoute) {
+    // Allowlisted users visiting /mock are redirected to /dashboard; others can view /mock (F-18)
+    if (token?.email && token.isAllowed === true) {
+      return NextResponse.redirect(new URL("/dashboard", nextUrl));
+    }
     return NextResponse.next();
   }
 
@@ -60,15 +76,8 @@ export async function proxy(request: NextRequest) {
     return NextResponse.redirect(new URL("/sign-in", nextUrl));
   }
 
-  const isAllowed = token.isAllowed === true;
-  const isMockRoute = pathname.startsWith("/mock");
-
-  if (!isAllowed && !isMockRoute) {
+  if (token.isAllowed !== true) {
     return NextResponse.redirect(new URL("/mock", nextUrl));
-  }
-
-  if (isAllowed && isMockRoute) {
-    return NextResponse.redirect(new URL("/dashboard", nextUrl));
   }
 
   return NextResponse.next();

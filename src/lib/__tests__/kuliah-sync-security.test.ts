@@ -3,6 +3,7 @@ import test from "node:test";
 import {
   constantTimeSecretEquals,
   isSafeHttpUrl,
+  isStrongSyncSecret,
   validateEdlinkSnapshotPayload,
   verifyKuliahSyncOriginAndHost,
   verifyKuliahSyncSecret,
@@ -36,8 +37,16 @@ test("rejects with 403 when KULIAH_SYNC_SECRET is empty or unset (zero bypass)",
   }
 });
 
-test("verifies valid x-sync-secret and Bearer token in constant time and rejects invalid/missing", () => {
-  const secret = "super-secret-bot-alya-token-2026";
+test("verifies valid x-sync-secret and Bearer token in constant time and rejects invalid/missing/weak", () => {
+  const secret = "super-secret-bot-alya-token-2026-strong-32chars";
+
+  assert.equal(isStrongSyncSecret(secret), true);
+  assert.equal(isStrongSyncSecret("too-short-secret"), false);
+  assert.equal(isStrongSyncSecret("replace-with-strong-sync-secret-1234567890"), false);
+  assert.equal(isStrongSyncSecret("your-production-sync-secret-1234567890"), false);
+  assert.equal(isStrongSyncSecret("example-sync-secret-value-1234567890"), false);
+  assert.equal(isStrongSyncSecret("my-placeholder-secret-value-1234567890"), false);
+  assert.equal(isStrongSyncSecret("changeme-sync-secret-value-1234567890"), false);
 
   assert.equal(constantTimeSecretEquals(secret, secret), true);
   assert.equal(constantTimeSecretEquals("short", secret), false);

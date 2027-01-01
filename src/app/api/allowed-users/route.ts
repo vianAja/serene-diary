@@ -10,24 +10,41 @@ import { getAuthorizedUserId } from "@/lib/authorized-user";
 export const dynamic = "force-dynamic";
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const NO_STORE = { "Cache-Control": "no-store" };
+
+async function requireOwnerUserId(): Promise<
+  { ok: true; userId: string } | { ok: false; response: NextResponse }
+> {
+  const userId = await getAuthorizedUserId();
+  if (!userId) {
+    return {
+      ok: false,
+      response: NextResponse.json({ error: "Unauthorized" }, { status: 401, headers: NO_STORE }),
+    };
+  }
+  if (userId !== getDefaultOwnerEmail()) {
+    return {
+      ok: false,
+      response: NextResponse.json(
+        { error: "Forbidden: Owner access required." },
+        { status: 403, headers: NO_STORE },
+      ),
+    };
+  }
+  return { ok: true, userId };
+}
 
 export async function GET() {
-  const userId = await getAuthorizedUserId();
-
-  if (!userId) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  }
+  const auth = await requireOwnerUserId();
+  if (!auth.ok) return auth.response;
 
   const users = await listAllowedUsers();
-  return NextResponse.json({ users }, { headers: { "Cache-Control": "no-store" } });
+  return NextResponse.json({ users }, { headers: NO_STORE });
 }
 
 export async function POST(request: Request) {
-  const userId = await getAuthorizedUserId();
-
-  if (!userId) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  }
+  const auth = await requireOwnerUserId();
+  if (!auth.ok) return auth.response;
 
   let body: { email?: unknown };
   try {
@@ -49,11 +66,8 @@ export async function POST(request: Request) {
 }
 
 export async function PATCH(request: Request) {
-  const userId = await getAuthorizedUserId();
-
-  if (!userId) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  }
+  const auth = await requireOwnerUserId();
+  if (!auth.ok) return auth.response;
 
   let body: { id?: unknown; isActive?: unknown };
   try {

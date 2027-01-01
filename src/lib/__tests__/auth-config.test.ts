@@ -3,7 +3,6 @@ import test from "node:test";
 import {
   DUMMY_GOOGLE_CLIENT_ID,
   DUMMY_GOOGLE_CLIENT_SECRET,
-  STAGING_ONLY_AUTH_SECRET,
   createAuthCallbacks,
   resolveAuthSecret,
   resolveAuthUrl,
@@ -41,23 +40,42 @@ test("resolveGoogleCredentials trims values, falls back to AUTH_GOOGLE_*, and de
   assert.equal(dummy.configured, false);
 });
 
-test("resolveAuthSecret uses explicit secrets in both modes and only falls back in stg", () => {
+test("resolveAuthSecret requires strong explicit secrets in both prod and stg (fail-closed, no hardcoded fallback)", () => {
+  const strongProd = "prod-secret-value-with-enough-entropy-2027";
+  const strongStg = "staging-secret-value-with-enough-entropy-2027";
+
   assert.equal(
     resolveAuthSecret({
       APP_ENV: "prod",
-      AUTH_SECRET: "  prod-secret  ",
+      AUTH_SECRET: `  ${strongProd}  `,
     }),
-    "prod-secret",
+    strongProd,
   );
   assert.equal(
     resolveAuthSecret({
-      APP_ENV: "prod",
-      NEXTAUTH_SECRET: "nextauth-secret",
+      APP_ENV: "stg",
+      NEXTAUTH_SECRET: strongStg,
     }),
-    "nextauth-secret",
+    strongStg,
   );
+  // Missing secrets fail closed in BOTH prod and stg (F-06)
   assert.equal(resolveAuthSecret({ APP_ENV: "prod" }), undefined);
-  assert.equal(resolveAuthSecret({ APP_ENV: "stg" }), STAGING_ONLY_AUTH_SECRET);
+  assert.equal(resolveAuthSecret({ APP_ENV: "stg" }), undefined);
+  // Placeholder & short secrets are rejected
+  assert.equal(
+    resolveAuthSecret({
+      APP_ENV: "stg",
+      AUTH_SECRET: "replace-with-local-staging-secret",
+    }),
+    undefined,
+  );
+  assert.equal(
+    resolveAuthSecret({
+      APP_ENV: "prod",
+      AUTH_SECRET: "short-secret",
+    }),
+    undefined,
+  );
 });
 
 test("resolveAuthUrl and cookie security match local HTTP vs Vercel HTTPS accurately", () => {

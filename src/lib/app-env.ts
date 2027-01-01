@@ -1,13 +1,8 @@
 export type AppEnvMode = "stg" | "prod";
 
 export function getAppEnv(): AppEnvMode {
-  const raw = (
-    process.env.APP_ENV ??
-    process.env.NEXT_PUBLIC_APP_ENV ??
-    "prod"
-  )
-    .trim()
-    .toLowerCase();
+  // Server-side security boundary must ONLY trust server env APP_ENV, never NEXT_PUBLIC_APP_ENV
+  const raw = (process.env.APP_ENV ?? "prod").trim().toLowerCase();
 
   if (raw === "stg" || raw === "staging") {
     return "stg";

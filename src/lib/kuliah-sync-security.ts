@@ -29,15 +29,23 @@ const MAX_COURSES = 100;
 const MAX_ITEMS_PER_COURSE = 500;
 const MAX_TOTAL_ITEMS = 3000;
 const MAX_STRING_LEN = 2000;
+const MIN_SYNC_SECRET_LENGTH = 32;
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const HOST_HEADER_REGEX = /^[a-z0-9.-]+(?::\d{1,5})?$/i;
 const DISALLOWED_OBJECT_KEYS = new Set(["__proto__", "constructor", "prototype"]);
-const PLACEHOLDER_SECRETS = new Set([
-  "replace-with-sync-secret",
-  "changeme",
-  "secret",
-  "test-secret",
-]);
+const SYNC_SECRET_PLACEHOLDER_RE =
+  /^(?:replace-with-|your-|example-)|placeholder|changeme/i;
+
+export function isStrongSyncSecret(secret: string): boolean {
+  const trimmed = secret.trim();
+  if (trimmed.length < MIN_SYNC_SECRET_LENGTH) {
+    return false;
+  }
+  if (SYNC_SECRET_PLACEHOLDER_RE.test(trimmed)) {
+    return false;
+  }
+  return true;
+}
 
 export type SyncOriginValidationResult =
   | { ok: true; allowedOrigin: string | null }
@@ -156,11 +164,11 @@ export function verifyKuliahSyncSecret(
   configuredSecret = process.env.KULIAH_SYNC_SECRET,
 ): SyncSecretVerificationResult {
   const expected = configuredSecret?.trim() ?? "";
-  if (!expected || PLACEHOLDER_SECRETS.has(expected.toLowerCase())) {
+  if (!expected || !isStrongSyncSecret(expected)) {
     return {
       ok: false,
       status: 403,
-      error: "Sync endpoint is not configured.",
+      error: "Sync endpoint is not configured with a strong secret.",
     };
   }
 

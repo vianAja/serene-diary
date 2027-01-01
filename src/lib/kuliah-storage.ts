@@ -743,11 +743,12 @@ export async function toggleKuliahItemManualDone(
     throw new Error("Supabase tidak terkonfigurasi.");
   }
 
-  const ownerEmail = getDefaultOwnerEmail();
-  const normalizedUserId = (userId || ownerEmail).trim().toLowerCase();
-  const candidateUsers = isStagingMode()
-    ? Array.from(new Set([normalizedUserId, ownerEmail]))
-    : [normalizedUserId];
+  const normalizedUserId = (userId || "").trim().toLowerCase();
+  if (!normalizedUserId) {
+    throw new KuliahItemNotFoundError();
+  }
+  // Strict per-user scoping: never fall back to ownerEmail on mutations (F-09)
+  const candidateUsers = [normalizedUserId];
 
   const dedicated = await hasDedicatedKuliahTables();
   const nowIso = new Date().toISOString();

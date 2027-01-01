@@ -8,6 +8,8 @@ import {
   isValidPublicShareToken,
   NoteForbiddenError,
   NoteNotFoundError,
+  resolveNoteShareStateOnVisibilityChange,
+  sanitizeNoteForViewer,
 } from "../notes";
 
 test("generateRandomNoteId returns nt_ prefix with 12 safe base32-like chars", () => {
@@ -59,4 +61,59 @@ test("generatePublicShareToken creates high-entropy unguessable tokens and valid
   assert.equal(isValidPublicShareToken("sh_short"), false);
   assert.equal(isValidPublicShareToken("../etc/passwd"), false);
   assert.equal(isValidPublicShareToken(null), false);
+});
+
+test("visibility change to private/authenticated revokes public share token (F-03) and non-owners cannot see shareToken (F-15)", () => {
+  const existingToken = generatePublicShareToken();
+
+  // Changing public -> private revokes shareEnabled and clears shareToken
+  const revoked = resolveNoteShareStateOnVisibilityChange(
+    { visibility: "public", shareEnabled: true, shareToken: existingToken },
+    "private",
+  );
+  assert.equal(revoked.shareEnabled, false);
+  assert.equal(revoked.shareToken, null);
+
+  // Changing public -> authenticated also revokes shareEnabled and clears shareToken
+  const revokedAuth = resolveNoteShareStateOnVisibilityChange(
+    { visibility: "public", shareEnabled: true, shareToken: existingToken },
+    "authenticated",
+  );
+  assert.equal(revokedAuth.shareEnabled, false);
+  assert.equal(revokedAuth.shareToken, null);
+
+  // Changing private -> public enables share and generates a valid token
+  const enabled = resolveNoteShareStateOnVisibilityChange(
+    { visibility: "private", shareEnabled: false, shareToken: null },
+    "public",
+  );
+  assert.equal(enabled.shareEnabled, true);
+  assert.equal(isValidPublicShareToken(enabled.shareToken), true);
+
+  // Non-owner viewer gets shareToken stripped (F-15)
+  const sampleNote = {
+    id: "nt_abcdefghijkl",
+    userId: "owner@example.com",
+    authorEmail: "owner@example.com",
+    authorName: "Owner",
+    title: "Test",
+    content: "Body",
+    category: "General",
+    visibility: "public" as const,
+    shareToken: existingToken,
+    shareEnabled: true,
+    isPinned: false,
+    createdAt: new Date(),
+    updatedAt: new Date(),
+  };
+
+  assert.equal(
+    sanitizeNoteForViewer(sampleNote, "owner@example.com").shareToken,
+    existingToken,
+  );
+  assert.equal(
+    sanitizeNoteForViewer(sampleNote, "other@example.com").shareToken,
+    null,
+  );
+  assert.equal(sanitizeNoteForViewer(sampleNote, null).shareToken, null);
 });

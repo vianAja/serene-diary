@@ -1,11 +1,35 @@
-import { addAllowedUser } from "@/lib/allowed-users";
-import { isPasswordAuthEnabled } from "@/lib/app-env";
+import crypto from "node:crypto";
+import { isEmailAllowed } from "@/lib/allowed-users";
+import { getDefaultOwnerEmail, isPasswordAuthEnabled } from "@/lib/app-env";
 import {
   createSupabaseAuthClient,
   getSupabaseAdmin,
 } from "@/lib/supabase/server";
 
 const STAGING_EMAIL_DOMAIN = "stg.serenediary.local";
+
+const INVITE_CODE_PLACEHOLDER_RE =
+  /^(?:replace-with-|your-|example-)|placeholder|changeme/i;
+
+export function verifyStagingRegisterInviteCode(
+  provided: string | undefined | null,
+  configured: string | undefined = process.env.STAGING_REGISTER_INVITE_CODE,
+): boolean {
+  const expected = configured?.trim() ?? "";
+  const candidate = provided?.trim() ?? "";
+  if (
+    !expected ||
+    expected.length < 12 ||
+    INVITE_CODE_PLACEHOLDER_RE.test(expected) ||
+    !candidate
+  ) {
+    return false;
+  }
+
+  const providedDigest = crypto.createHash("sha256").update(candidate, "utf8").digest();
+  const expectedDigest = crypto.createHash("sha256").update(expected, "utf8").digest();
+  return crypto.timingSafeEqual(providedDigest, expectedDigest);
+}
 
 export type StagingAuthUser = {
   id: string;
@@ -203,6 +227,11 @@ export async function registerStagingUser(input: {
   const email = rawEmail || buildFallbackStagingEmail(username);
   const fullName = input.fullName?.trim() || username;
 
+  // Prevent account pre-hijacking of owner or already-allowlisted workspace accounts
+  if (email === getDefaultOwnerEmail() || (await isEmailAllowed(email))) {
+    throw new Error("Email ini tidak dapat didaftarkan melalui registrasi staging.");
+  }
+
   const admin = getSupabaseAdmin();
   if (!admin) {
     throw new Error(
@@ -266,9 +295,8 @@ export async function registerStagingUser(input: {
     // Ignore when user_profiles table has not been migrated yet
   }
 
-  // Automatically allow registered staging accounts in allowed_users for local/stg testing
-  await addAllowedUser(email);
-
+  // Do NOT automatically grant workspace allowlist access on staging registration.
+  // Owner must explicitly approve accounts via /api/allowed-users if needed.
   return {
     id: data.user.id,
     email,

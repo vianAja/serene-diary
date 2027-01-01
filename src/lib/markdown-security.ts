@@ -63,8 +63,8 @@ export function sanitizeMarkdownUrl(
     .replace(/[\u0000-\u0020\u007f]+/g, "")
     .toLowerCase();
 
-  // Reject protocol-relative URLs (//evil.com)
-  if (compactForSchemeCheck.startsWith("//")) {
+  // Reject protocol-relative and backslash-prefixed URLs (//, /\, \\) (F-13)
+  if (/^[/\\]{2}/.test(trimmed) || /^[/\\]{2}/.test(compactForSchemeCheck)) {
     return null;
   }
 

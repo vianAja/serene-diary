@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useMemo, useState, useTransition } from "react";
+import { sanitizeMarkdownUrl } from "@/lib/markdown-security";
 import {
   CalendarClock,
   Check,
@@ -625,11 +626,11 @@ export function CalendarPlanner({
                       </p>
                     </div>
 
-                    {ev.url ? (
+                    {sanitizeMarkdownUrl(ev.url, "image") ? (
                       <a
-                        href={ev.url}
+                        href={sanitizeMarkdownUrl(ev.url, "image")!}
                         target="_blank"
-                        rel="noreferrer"
+                        rel="noopener noreferrer"
                         aria-label={`Buka ${ev.title} di Edlink`}
                         className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-outline bg-white text-muted hover:text-primary"
                       >
@@ -828,11 +829,11 @@ export function CalendarPlanner({
                     >
                       Lihat Tgl
                     </button>
-                    {ev.url ? (
+                    {sanitizeMarkdownUrl(ev.url, "image") ? (
                       <a
-                        href={ev.url}
+                        href={sanitizeMarkdownUrl(ev.url, "image")!}
                         target="_blank"
-                        rel="noreferrer"
+                        rel="noopener noreferrer"
                         className="inline-flex items-center justify-center gap-1 rounded-lg border border-outline bg-white px-2 py-1 text-[10px] font-semibold text-primary hover:bg-surface-soft"
                       >
                         <span>Edlink</span>
@@ -904,11 +905,11 @@ export function CalendarPlanner({
                         .join(" • ")}
                     </p>
                   ) : null}
-                  {course.url ? (
+                  {sanitizeMarkdownUrl(course.url, "image") ? (
                     <a
-                      href={course.url}
+                      href={sanitizeMarkdownUrl(course.url, "image")!}
                       target="_blank"
-                      rel="noreferrer"
+                      rel="noopener noreferrer"
                       className="mt-2.5 inline-flex items-center gap-1 text-xs font-semibold text-primary hover:underline"
                     >
                       <span>Buka Kelas Edlink</span>

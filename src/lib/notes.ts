@@ -1,4 +1,4 @@
-import { desc, eq, or } from "drizzle-orm";
+import { and, desc, eq, or } from "drizzle-orm";
 import { getDb } from "@/lib/db/client";
 import { notes } from "@/lib/db/schema";
 import { getSupabaseAdmin } from "@/lib/supabase/server";
@@ -76,6 +76,55 @@ export function isValidPublicShareToken(token: unknown): token is string {
   return typeof token === "string" && PUBLIC_SHARE_TOKEN_RE.test(token.trim());
 }
 
+/**
+ * Keeps shareEnabled & shareToken strictly synchronized when visibility changes (F-03).
+ * Changing visibility to private/authenticated immediately revokes any public share token.
+ */
+export function resolveNoteShareStateOnVisibilityChange(
+  current: {
+    visibility: NoteVisibility;
+    shareEnabled: boolean;
+    shareToken: string | null;
+  },
+  nextVisibility: NoteVisibility | undefined,
+): { shareEnabled: boolean; shareToken: string | null } {
+  if (nextVisibility === undefined) {
+    return {
+      shareEnabled: current.shareEnabled,
+      shareToken: current.shareToken,
+    };
+  }
+  if (nextVisibility === "public") {
+    return {
+      shareEnabled: true,
+      shareToken: current.shareToken || generatePublicShareToken(),
+    };
+  }
+  return {
+    shareEnabled: false,
+    shareToken: null,
+  };
+}
+
+/**
+ * Strips shareToken from notes returned to non-owners (F-15).
+ */
+export function sanitizeNoteForViewer(
+  note: NoteItem,
+  viewerEmail: string | null,
+): NoteItem {
+  const isOwner =
+    viewerEmail !== null &&
+    note.authorEmail.toLowerCase() === viewerEmail.trim().toLowerCase();
+  if (isOwner) {
+    return note;
+  }
+  return {
+    ...note,
+    shareToken: null,
+  };
+}
+
 function mapSupabaseNote(row: Record<string, unknown>): NoteItem {
   return {
     id: String(row.id),
@@ -128,7 +177,9 @@ export async function getNotesForUser(viewerEmail: string | null): Promise<NoteI
       throw new NoteStorageError();
     }
 
-    return (data ?? []).map((row) => mapSupabaseNote(row as Record<string, unknown>));
+    return (data ?? []).map((row) =>
+      sanitizeNoteForViewer(mapSupabaseNote(row as Record<string, unknown>), viewerEmail),
+    );
   }
 
   const db = getDb();
@@ -140,10 +191,15 @@ export async function getNotesForUser(viewerEmail: string | null): Promise<NoteI
           .from(notes)
           .where(eq(notes.visibility, "public"))
           .orderBy(desc(notes.isPinned), desc(notes.updatedAt));
-        return rows.map((r) => ({
-          ...r,
-          visibility: r.visibility as NoteVisibility,
-        }));
+        return rows.map((r) =>
+          sanitizeNoteForViewer(
+            {
+              ...r,
+              visibility: r.visibility as NoteVisibility,
+            },
+            null,
+          ),
+        );
       }
 
       const rows = await db
@@ -158,10 +214,15 @@ export async function getNotesForUser(viewerEmail: string | null): Promise<NoteI
         )
         .orderBy(desc(notes.isPinned), desc(notes.updatedAt));
 
-      return rows.map((r) => ({
-        ...r,
-        visibility: r.visibility as NoteVisibility,
-      }));
+      return rows.map((r) =>
+        sanitizeNoteForViewer(
+          {
+            ...r,
+            visibility: r.visibility as NoteVisibility,
+          },
+          viewerEmail,
+        ),
+      );
     } catch (err) {
       console.error("getNotesForUser DB error:", err);
       throw new NoteStorageError();
@@ -233,7 +294,7 @@ export async function getNoteById(
 
   if (note.visibility === "public") {
     return {
-      note,
+      note: sanitizeNoteForViewer(note, viewerEmail),
       canView: true,
       canEdit: false,
       role: viewerEmail ? "member" : "public_viewer",
@@ -242,7 +303,12 @@ export async function getNoteById(
 
   if (note.visibility === "authenticated") {
     if (viewerEmail) {
-      return { note, canView: true, canEdit: false, role: "member" };
+      return {
+        note: sanitizeNoteForViewer(note, viewerEmail),
+        canView: true,
+        canEdit: false,
+        role: "member",
+      };
     }
     return { note: null, canView: false, canEdit: false, role: "unauthorized" };
   }
@@ -374,6 +440,17 @@ export async function updateNote(
   }
 
   const now = new Date();
+  const nextVisibility =
+    params.visibility !== undefined ? params.visibility : access.note.visibility;
+  const shareSync = resolveNoteShareStateOnVisibilityChange(
+    {
+      visibility: access.note.visibility,
+      shareEnabled: access.note.shareEnabled,
+      shareToken: access.note.shareToken,
+    },
+    params.visibility,
+  );
+
   const updatedNote: NoteItem = {
     ...access.note,
     title:
@@ -385,8 +462,9 @@ export async function updateNote(
       params.category !== undefined
         ? params.category.trim() || "General"
         : access.note.category,
-    visibility:
-      params.visibility !== undefined ? params.visibility : access.note.visibility,
+    visibility: nextVisibility,
+    shareEnabled: shareSync.shareEnabled,
+    shareToken: shareSync.shareToken,
     isPinned:
       params.isPinned !== undefined ? params.isPinned : access.note.isPinned,
     updatedAt: now,
@@ -394,20 +472,38 @@ export async function updateNote(
 
   const supabase = getSupabaseAdmin();
   if (supabase) {
-    const { data, error } = await supabase
+    const baseUpdate = {
+      title: updatedNote.title,
+      content: updatedNote.content,
+      category: updatedNote.category,
+      visibility: updatedNote.visibility,
+      is_pinned: updatedNote.isPinned,
+      updated_at: now.toISOString(),
+    };
+
+    let { data, error } = await supabase
       .from("notes")
       .update({
-        title: updatedNote.title,
-        content: updatedNote.content,
-        category: updatedNote.category,
-        visibility: updatedNote.visibility,
-        is_pinned: updatedNote.isPinned,
-        updated_at: now.toISOString(),
+        ...baseUpdate,
+        share_enabled: updatedNote.shareEnabled,
+        share_token: updatedNote.shareToken,
       })
       .eq("id", id)
       .eq("author_email", access.note.authorEmail)
       .select("*")
       .limit(1);
+
+    if (error && /share_token|share_enabled/i.test(error.message)) {
+      const retry = await supabase
+        .from("notes")
+        .update(baseUpdate)
+        .eq("id", id)
+        .eq("author_email", access.note.authorEmail)
+        .select("*")
+        .limit(1);
+      data = retry.data;
+      error = retry.error;
+    }
 
     if (error) {
       console.error("updateNote Supabase error:", error.message);
@@ -432,10 +528,12 @@ export async function updateNote(
         content: updatedNote.content,
         category: updatedNote.category,
         visibility: updatedNote.visibility,
+        shareEnabled: updatedNote.shareEnabled,
+        shareToken: updatedNote.shareToken,
         isPinned: updatedNote.isPinned,
         updatedAt: updatedNote.updatedAt,
       })
-      .where(eq(notes.id, id))
+      .where(and(eq(notes.id, id), eq(notes.authorEmail, access.note.authorEmail)))
       .returning();
     if (!rows[0]) {
       throw new NoteNotFoundError();
@@ -483,7 +581,7 @@ export async function deleteNote(id: string, viewerEmail: string): Promise<boole
   try {
     const rows = await db
       .delete(notes)
-      .where(eq(notes.id, id))
+      .where(and(eq(notes.id, id), eq(notes.authorEmail, access.note.authorEmail)))
       .returning({ id: notes.id });
     if (!rows.length) throw new NoteNotFoundError();
     return true;
@@ -514,6 +612,7 @@ export async function getPublicNoteByShareToken(
       .select("*")
       .eq("share_token", token)
       .eq("share_enabled", true)
+      .eq("visibility", "public")
       .limit(1);
 
     if (error) {
@@ -534,9 +633,15 @@ export async function getPublicNoteByShareToken(
         const rows = await db
           .select()
           .from(notes)
-          .where(eq(notes.shareToken, token))
+          .where(
+            and(
+              eq(notes.shareToken, token),
+              eq(notes.shareEnabled, true),
+              eq(notes.visibility, "public"),
+            ),
+          )
           .limit(1);
-        if (rows[0] && rows[0].shareEnabled) {
+        if (rows[0]) {
           matched = {
             ...rows[0],
             visibility: rows[0].visibility as NoteVisibility,
@@ -549,7 +654,12 @@ export async function getPublicNoteByShareToken(
     }
   }
 
-  if (!matched || !matched.shareEnabled || matched.shareToken !== token) {
+  if (
+    !matched ||
+    !matched.shareEnabled ||
+    matched.visibility !== "public" ||
+    matched.shareToken !== token
+  ) {
     return null;
   }
 
@@ -631,7 +741,7 @@ export async function setNotePublicShare(
         visibility: nextVisibility,
         updatedAt: now,
       })
-      .where(eq(notes.id, id))
+      .where(and(eq(notes.id, id), eq(notes.authorEmail, access.note.authorEmail)))
       .returning();
     if (!rows[0]) {
       throw new NoteNotFoundError();

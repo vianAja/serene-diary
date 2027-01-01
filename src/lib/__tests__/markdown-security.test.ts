@@ -14,6 +14,8 @@ test("sanitizeMarkdownUrl blocks javascript:, vbscript:, data:, and protocol-rel
   assert.equal(sanitizeMarkdownUrl("data:text/html,<script>alert(1)</script>", "link"), null);
   assert.equal(sanitizeMarkdownUrl("data:image/svg+xml,<svg onload=alert(1)>", "image"), null);
   assert.equal(sanitizeMarkdownUrl("//evil.example/payload.js", "link"), null);
+  assert.equal(sanitizeMarkdownUrl("/\\evil.example/payload.js", "link"), null);
+  assert.equal(sanitizeMarkdownUrl("\\\\evil.example\\share", "link"), null);
   assert.equal(sanitizeMarkdownUrl("mailto:test@example.com", "image"), null);
 });
 

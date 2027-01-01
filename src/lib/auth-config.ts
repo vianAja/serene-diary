@@ -1,11 +1,11 @@
 import type { NextAuthOptions } from "next-auth";
-import { getDefaultOwnerEmail, isStagingMode } from "@/lib/app-env";
-
-export const STAGING_ONLY_AUTH_SECRET =
-  "serene-diary-staging-only-secret-do-not-use-in-production";
+import { getDefaultOwnerEmail } from "@/lib/app-env";
 
 export const DUMMY_GOOGLE_CLIENT_ID = "dummy-google-client-id";
 export const DUMMY_GOOGLE_CLIENT_SECRET = "dummy-google-client-secret";
+
+const AUTH_SECRET_PLACEHOLDER_RE =
+  /^(?:replace-with-|your-|example-)|placeholder|changeme|staging-only-secret/i;
 
 export type ResolvedGoogleCredentials = {
   clientId: string;
@@ -43,23 +43,21 @@ export function resolveAuthUrl(env: EnvLike = process.env): string {
   return (env.NEXTAUTH_URL ?? env.AUTH_URL ?? "").trim();
 }
 
+/**
+ * Strictly resolves NextAuth signing secret from AUTH_SECRET or NEXTAUTH_SECRET.
+ * Fail-closed: never falls back to a hardcoded secret and rejects placeholders.
+ */
 export function resolveAuthSecret(
   env: EnvLike = process.env,
 ): string | undefined {
   const explicit = env.AUTH_SECRET?.trim() || env.NEXTAUTH_SECRET?.trim();
-  if (explicit) {
-    return explicit;
+  if (!explicit) {
+    return undefined;
   }
-
-  const rawAppEnv = (env.APP_ENV ?? env.NEXT_PUBLIC_APP_ENV ?? "prod")
-    .trim()
-    .toLowerCase();
-  const staging =
-    rawAppEnv === "stg" ||
-    rawAppEnv === "staging" ||
-    (env === process.env && isStagingMode());
-
-  return staging ? STAGING_ONLY_AUTH_SECRET : undefined;
+  if (explicit.length < 16 || AUTH_SECRET_PLACEHOLDER_RE.test(explicit)) {
+    return undefined;
+  }
+  return explicit;
 }
 
 /**

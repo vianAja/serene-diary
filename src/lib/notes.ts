@@ -47,9 +47,33 @@ export interface NoteItem {
   content: string;
   category: string;
   visibility: NoteVisibility;
+  shareToken: string | null;
+  shareEnabled: boolean;
   isPinned: boolean;
   createdAt: Date;
   updatedAt: Date;
+}
+
+export interface PublicSharedNote {
+  title: string;
+  content: string;
+  category: string;
+  authorName: string;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+const PUBLIC_SHARE_TOKEN_RE = /^sh_[A-Za-z0-9_-]{24,64}$/;
+
+/**
+ * Generates a cryptographically unguessable public share token (192 bits entropy).
+ */
+export function generatePublicShareToken(): string {
+  return `sh_${crypto.randomBytes(24).toString("base64url")}`;
+}
+
+export function isValidPublicShareToken(token: unknown): token is string {
+  return typeof token === "string" && PUBLIC_SHARE_TOKEN_RE.test(token.trim());
 }
 
 function mapSupabaseNote(row: Record<string, unknown>): NoteItem {
@@ -62,6 +86,8 @@ function mapSupabaseNote(row: Record<string, unknown>): NoteItem {
     content: String(row.content ?? ""),
     category: String(row.category ?? "General"),
     visibility: (row.visibility as NoteVisibility) || "private",
+    shareToken: row.share_token ? String(row.share_token) : null,
+    shareEnabled: Boolean(row.share_enabled),
     isPinned: Boolean(row.is_pinned),
     createdAt: new Date(String(row.created_at)),
     updatedAt: new Date(String(row.updated_at)),
@@ -249,6 +275,8 @@ export async function createNote(params: {
     content: params.content || "",
     category: params.category?.trim() || "General",
     visibility: params.visibility || "private",
+    shareToken: params.visibility === "public" ? generatePublicShareToken() : null,
+    shareEnabled: params.visibility === "public",
     isPinned: params.isPinned ?? false,
     createdAt: now,
     updatedAt: now,
@@ -256,23 +284,40 @@ export async function createNote(params: {
 
   const supabase = getSupabaseAdmin();
   if (supabase) {
-    const { data, error } = await supabase
+    const baseInsert = {
+      id: newNote.id,
+      user_id: newNote.userId,
+      author_email: newNote.authorEmail,
+      author_name: newNote.authorName,
+      title: newNote.title,
+      content: newNote.content,
+      category: newNote.category,
+      visibility: newNote.visibility,
+      is_pinned: newNote.isPinned,
+      created_at: now.toISOString(),
+      updated_at: now.toISOString(),
+    };
+
+    let { data, error } = await supabase
       .from("notes")
       .insert({
-        id: newNote.id,
-        user_id: newNote.userId,
-        author_email: newNote.authorEmail,
-        author_name: newNote.authorName,
-        title: newNote.title,
-        content: newNote.content,
-        category: newNote.category,
-        visibility: newNote.visibility,
-        is_pinned: newNote.isPinned,
-        created_at: now.toISOString(),
-        updated_at: now.toISOString(),
+        ...baseInsert,
+        share_token: newNote.shareToken,
+        share_enabled: newNote.shareEnabled,
       })
       .select("*")
       .single();
+
+    // Graceful fallback if 20261220 migration has not been applied to staging DB yet
+    if (error && /share_token|share_enabled/i.test(error.message)) {
+      const retry = await supabase
+        .from("notes")
+        .insert(baseInsert)
+        .select("*")
+        .single();
+      data = retry.data;
+      error = retry.error;
+    }
 
     if (error || !data) {
       console.error("createNote Supabase error:", error?.message ?? "No row returned");
@@ -297,6 +342,8 @@ export async function createNote(params: {
       content: newNote.content,
       category: newNote.category,
       visibility: newNote.visibility,
+      shareToken: newNote.shareToken,
+      shareEnabled: newNote.shareEnabled,
       isPinned: newNote.isPinned,
       createdAt: newNote.createdAt,
       updatedAt: newNote.updatedAt,
@@ -443,6 +490,159 @@ export async function deleteNote(id: string, viewerEmail: string): Promise<boole
   } catch (err) {
     if (err instanceof NoteNotFoundError) throw err;
     console.error("deleteNote DB error:", err);
+    throw new NoteStorageError();
+  }
+}
+
+/**
+ * Loads a read-only public note strictly by its cryptographic share token.
+ * Never returns private/non-shared notes and never exposes author email or internal IDs.
+ */
+export async function getPublicNoteByShareToken(
+  rawToken: string,
+): Promise<PublicSharedNote | null> {
+  const token = rawToken.trim();
+  if (!isValidPublicShareToken(token)) {
+    return null;
+  }
+
+  let matched: NoteItem | null = null;
+  const supabase = getSupabaseAdmin();
+  if (supabase) {
+    const { data, error } = await supabase
+      .from("notes")
+      .select("*")
+      .eq("share_token", token)
+      .eq("share_enabled", true)
+      .limit(1);
+
+    if (error) {
+      if (/share_token|share_enabled/i.test(error.message)) {
+        return null;
+      }
+      console.error("getPublicNoteByShareToken Supabase error:", error.message);
+      throw new NoteStorageError();
+    }
+
+    if (data && data.length > 0) {
+      matched = mapSupabaseNote(data[0] as Record<string, unknown>);
+    }
+  } else {
+    const db = getDb();
+    if (db) {
+      try {
+        const rows = await db
+          .select()
+          .from(notes)
+          .where(eq(notes.shareToken, token))
+          .limit(1);
+        if (rows[0] && rows[0].shareEnabled) {
+          matched = {
+            ...rows[0],
+            visibility: rows[0].visibility as NoteVisibility,
+          };
+        }
+      } catch (err) {
+        console.error("getPublicNoteByShareToken DB error:", err);
+        throw new NoteStorageError();
+      }
+    }
+  }
+
+  if (!matched || !matched.shareEnabled || matched.shareToken !== token) {
+    return null;
+  }
+
+  return {
+    title: matched.title,
+    content: matched.content,
+    category: matched.category,
+    authorName: matched.authorName || "SereneDiary Author",
+    createdAt: matched.createdAt,
+    updatedAt: matched.updatedAt,
+  };
+}
+
+/**
+ * Enables, disables, or rotates a note's cryptographic public share link.
+ * Strictly requires the authenticated note owner.
+ */
+export async function setNotePublicShare(
+  id: string,
+  options: { enabled: boolean; rotate?: boolean },
+  viewerEmail: string,
+): Promise<NoteItem> {
+  const access = await getNoteById(id, viewerEmail);
+  if (!access.canEdit || !access.note) {
+    throw new NoteForbiddenError(
+      "Forbidden: You do not have permission to change sharing for this note.",
+    );
+  }
+
+  const nextEnabled = Boolean(options.enabled);
+  const nextToken = nextEnabled
+    ? options.rotate || !access.note.shareToken
+      ? generatePublicShareToken()
+      : access.note.shareToken
+    : access.note.shareToken;
+  const nextVisibility: NoteVisibility = nextEnabled
+    ? "public"
+    : access.note.visibility === "public"
+      ? "private"
+      : access.note.visibility;
+  const now = new Date();
+
+  const supabase = getSupabaseAdmin();
+  if (supabase) {
+    const { data, error } = await supabase
+      .from("notes")
+      .update({
+        share_enabled: nextEnabled,
+        share_token: nextToken,
+        visibility: nextVisibility,
+        updated_at: now.toISOString(),
+      })
+      .eq("id", id)
+      .eq("author_email", access.note.authorEmail)
+      .select("*")
+      .limit(1);
+
+    if (error) {
+      console.error("setNotePublicShare Supabase error:", error.message);
+      throw new NoteStorageError();
+    }
+    if (!data || !data[0]) {
+      throw new NoteNotFoundError();
+    }
+    return mapSupabaseNote(data[0] as Record<string, unknown>);
+  }
+
+  const db = getDb();
+  if (!db) {
+    throw new NoteStorageError();
+  }
+
+  try {
+    const rows = await db
+      .update(notes)
+      .set({
+        shareEnabled: nextEnabled,
+        shareToken: nextToken,
+        visibility: nextVisibility,
+        updatedAt: now,
+      })
+      .where(eq(notes.id, id))
+      .returning();
+    if (!rows[0]) {
+      throw new NoteNotFoundError();
+    }
+    return {
+      ...rows[0],
+      visibility: rows[0].visibility as NoteVisibility,
+    };
+  } catch (err) {
+    if (err instanceof NoteNotFoundError) throw err;
+    console.error("setNotePublicShare DB error:", err);
     throw new NoteStorageError();
   }
 }

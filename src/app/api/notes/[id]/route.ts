@@ -24,6 +24,12 @@ export async function GET(
 ) {
   const { id } = await props.params;
   const userId = await getSignedInUserEmail();
+  if (!userId) {
+    return NextResponse.json(
+      { error: "Unauthorized. Use /api/share/[token] for publicly shared notes." },
+      { status: 401, headers: { "Cache-Control": "no-store" } },
+    );
+  }
   let result: NoteAccessResult;
   try {
     result = await getNoteById(id, userId);

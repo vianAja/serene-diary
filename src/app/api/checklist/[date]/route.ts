@@ -1,12 +1,20 @@
 import { NextResponse } from "next/server";
 import { getAuthorizedUserId } from "@/lib/authorized-user";
-import { loadDailyEntries, upsertChecklistEntry } from "@/lib/daily-checklist";
+import {
+  getCheckinStorageDateForItem,
+  isCheckinRecurrence,
+  type CheckinRecurrence,
+} from "@/lib/checkin-rules";
+import {
+  loadCheckinStateForDate,
+  upsertChecklistEntry,
+} from "@/lib/daily-checklist";
 
 export const dynamic = "force-dynamic";
 
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
-// GET /api/checklist/[date] — returns map of { [entryId]: completed }
+// GET /api/checklist/[date] — returns daily entries + Mon-Sun WIB weeklyEntriesByDate
 export async function GET(
   _request: Request,
   { params }: { params: Promise<{ date: string }> },
@@ -22,9 +30,12 @@ export async function GET(
       return NextResponse.json({ error: "Invalid date format" }, { status: 400 });
     }
 
-    const entries = await loadDailyEntries(userId, date);
+    const { dailyEntries, weeklyEntriesByDate } = await loadCheckinStateForDate(
+      userId,
+      date,
+    );
     return NextResponse.json(
-      { entries },
+      { entries: dailyEntries, weeklyEntriesByDate },
       { headers: { "Cache-Control": "no-store" } },
     );
   } catch (error) {
@@ -36,7 +47,7 @@ export async function GET(
   }
 }
 
-// PATCH /api/checklist/[date] — toggle a single checklist entry
+// PATCH /api/checklist/[date] — toggle a single checklist entry (respecting WIB recurrence)
 export async function PATCH(
   request: Request,
   { params }: { params: Promise<{ date: string }> },
@@ -58,6 +69,7 @@ export async function PATCH(
       category?: unknown;
       description?: unknown;
       window?: unknown;
+      recurrence?: unknown;
       position?: unknown;
       completed?: unknown;
     };
@@ -75,9 +87,14 @@ export async function PATCH(
       );
     }
 
+    const recurrence: CheckinRecurrence = isCheckinRecurrence(body.recurrence)
+      ? body.recurrence
+      : "daily";
+    const effectiveDate = getCheckinStorageDateForItem(recurrence, date);
+
     await upsertChecklistEntry(
       userId,
-      date,
+      effectiveDate,
       id,
       typeof body.label === "string" ? body.label.slice(0, 300) : "",
       typeof body.category === "string" ? body.category.slice(0, 100) : "",
@@ -90,7 +107,7 @@ export async function PATCH(
     );
 
     return NextResponse.json(
-      { ok: true },
+      { ok: true, effectiveDate, recurrence },
       { headers: { "Cache-Control": "no-store" } },
     );
   } catch (error) {

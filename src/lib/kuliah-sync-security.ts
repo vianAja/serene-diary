@@ -30,6 +30,108 @@ const MAX_ITEMS_PER_COURSE = 500;
 const MAX_TOTAL_ITEMS = 3000;
 const MAX_STRING_LEN = 2000;
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const HOST_HEADER_REGEX = /^[a-z0-9.-]+(?::\d{1,5})?$/i;
+const DISALLOWED_OBJECT_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+const PLACEHOLDER_SECRETS = new Set([
+  "replace-with-sync-secret",
+  "changeme",
+  "secret",
+  "test-secret",
+]);
+
+export type SyncOriginValidationResult =
+  | { ok: true; allowedOrigin: string | null }
+  | { ok: false; status: 403; error: string };
+
+/**
+ * Resolves allowed origins for /api/kuliah/sync from environment variables.
+ * Never returns wildcard "*".
+ */
+export function resolveAllowedSyncOrigins(
+  env: Record<string, string | undefined> = process.env,
+): string[] {
+  const origins = new Set<string>();
+  const rawList = env.KULIAH_SYNC_ALLOWED_ORIGINS ?? "";
+  for (const part of rawList.split(",")) {
+    const trimmed = part.trim();
+    if (!trimmed || trimmed === "*") continue;
+    try {
+      const parsed = new URL(trimmed);
+      if (parsed.protocol === "https:" || parsed.protocol === "http:") {
+        origins.add(parsed.origin.toLowerCase());
+      }
+    } catch {
+      // Ignore malformed origin entries
+    }
+  }
+
+  for (const urlCandidate of [env.NEXTAUTH_URL, env.AUTH_URL]) {
+    const trimmed = urlCandidate?.trim();
+    if (!trimmed) continue;
+    try {
+      const parsed = new URL(trimmed);
+      if (parsed.protocol === "https:" || parsed.protocol === "http:") {
+        origins.add(parsed.origin.toLowerCase());
+      }
+    } catch {
+      // Ignore malformed URLs
+    }
+  }
+
+  return Array.from(origins);
+}
+
+/**
+ * Validates Origin and Host headers for /api/kuliah/sync.
+ * - Non-browser server/CLI requests without an Origin header are allowed when Host is valid.
+ * - Browser requests with an Origin header MUST match an explicitly allowed origin.
+ * - When KULIAH_SYNC_ALLOWED_HOSTS is set, Host MUST match the allowlist.
+ */
+export function verifyKuliahSyncOriginAndHost(
+  headers: Pick<Headers, "get">,
+  env: Record<string, string | undefined> = process.env,
+): SyncOriginValidationResult {
+  const rawHost = headers.get("host")?.trim().toLowerCase() ?? "";
+  if (rawHost && !HOST_HEADER_REGEX.test(rawHost)) {
+    return { ok: false, status: 403, error: "Invalid Host header." };
+  }
+
+  const allowedHostsRaw = env.KULIAH_SYNC_ALLOWED_HOSTS?.trim() ?? "";
+  if (allowedHostsRaw) {
+    const allowedHosts = new Set(
+      allowedHostsRaw
+        .split(",")
+        .map((h) => h.trim().toLowerCase())
+        .filter(Boolean),
+    );
+    if (!rawHost || !allowedHosts.has(rawHost)) {
+      return { ok: false, status: 403, error: "Host is not allowed." };
+    }
+  }
+
+  const rawOrigin = headers.get("origin")?.trim() ?? "";
+  if (!rawOrigin) {
+    return { ok: true, allowedOrigin: null };
+  }
+
+  let normalizedOrigin = "";
+  try {
+    const parsed = new URL(rawOrigin);
+    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+      return { ok: false, status: 403, error: "Origin protocol is not allowed." };
+    }
+    normalizedOrigin = parsed.origin.toLowerCase();
+  } catch {
+    return { ok: false, status: 403, error: "Invalid Origin header." };
+  }
+
+  const allowedOrigins = resolveAllowedSyncOrigins(env);
+  if (!allowedOrigins.includes(normalizedOrigin)) {
+    return { ok: false, status: 403, error: "Origin is not allowed." };
+  }
+
+  return { ok: true, allowedOrigin: normalizedOrigin };
+}
 
 export type SyncSecretVerificationResult =
   | { ok: true }
@@ -54,7 +156,7 @@ export function verifyKuliahSyncSecret(
   configuredSecret = process.env.KULIAH_SYNC_SECRET,
 ): SyncSecretVerificationResult {
   const expected = configuredSecret?.trim() ?? "";
-  if (!expected) {
+  if (!expected || PLACEHOLDER_SECRETS.has(expected.toLowerCase())) {
     return {
       ok: false,
       status: 403,
@@ -91,14 +193,27 @@ export function verifyKuliahSyncSecret(
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return false;
+  }
+  for (const key of Object.keys(value)) {
+    if (DISALLOWED_OBJECT_KEYS.has(key)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function stripControlChars(value: string): string {
+  // Remove ASCII control characters except tab (0x09) and newline (0x0a)
+  return value.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, "");
 }
 
 function asBoundedString(value: unknown, maxLen = MAX_STRING_LEN): string | null {
   if (typeof value !== "string") return null;
-  const trimmed = value.trim();
-  if (trimmed.length > maxLen) return null;
-  return trimmed;
+  const cleaned = stripControlChars(value).trim();
+  if (cleaned.length > maxLen) return null;
+  return cleaned;
 }
 
 export function isSafeHttpUrl(value: string): boolean {

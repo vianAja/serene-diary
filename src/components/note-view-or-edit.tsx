@@ -13,7 +13,9 @@ import {
   Globe,
   Lock,
   Pin,
+  RefreshCw,
   Save,
+  Share2,
   Trash2,
   User,
   Users,
@@ -50,16 +52,60 @@ export function NoteViewOrEdit({
   const [isPinned, setIsPinned] = useState(initialNote.isPinned);
   const [errorMsg, setErrorMsg] = useState("");
   const [successMsg, setSuccessMsg] = useState("");
+  const [isUpdatingShare, setIsUpdatingShare] = useState(false);
+
+  const publicSharePath =
+    note.shareEnabled && note.shareToken ? `/share/${note.shareToken}` : null;
 
   const handleCopy = async () => {
     const origin = typeof window !== "undefined" ? window.location.origin : "";
-    const url = `${origin}/notes/${note.id}`;
+    const url = publicSharePath
+      ? `${origin}${publicSharePath}`
+      : `${origin}/notes/${note.id}`;
     try {
       await navigator.clipboard.writeText(url);
       setCopied(true);
       setTimeout(() => setCopied(false), 2500);
     } catch {
       // fallback
+    }
+  };
+
+  const handleTogglePublicShare = async (nextEnabled: boolean, rotate = false) => {
+    if (!canEdit || isUpdatingShare) return;
+    setErrorMsg("");
+    setSuccessMsg("");
+    setIsUpdatingShare(true);
+    try {
+      const res = await fetch(`/api/notes/${note.id}/share`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ enabled: nextEnabled, rotate }),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        note?: NoteItem;
+        error?: string;
+      };
+      if (!res.ok || !data.note) {
+        throw new Error(data.error || "Gagal memperbarui pengaturan Public Share.");
+      }
+      setNote(data.note);
+      setVisibility(data.note.visibility);
+      setSuccessMsg(
+        nextEnabled
+          ? rotate
+            ? "Link publik baru berhasil dibuat (link lama dinonaktifkan)."
+            : "Public Share aktif! Siapa pun dengan link /share/... dapat melihat preview read-only."
+          : "Public Share dinonaktifkan.",
+      );
+      setTimeout(() => setSuccessMsg(""), 4000);
+      router.refresh();
+    } catch (err: unknown) {
+      setErrorMsg(
+        err instanceof Error ? err.message : "Gagal memperbarui Public Share.",
+      );
+    } finally {
+      setIsUpdatingShare(false);
     }
   };
 
@@ -179,23 +225,82 @@ export function NoteViewOrEdit({
           Back to Notes
         </Link>
 
-        <div className="flex items-center gap-2">
-          <button
-            onClick={handleCopy}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-outline/80 bg-surface px-3 py-1.5 text-xs font-semibold text-muted hover:bg-surface-soft hover:text-foreground transition shadow-2xs"
-          >
-            {copied ? (
-              <>
-                <Check className="h-3.5 w-3.5 text-emerald-600" />
-                <span className="text-emerald-600">Copied Link!</span>
-              </>
-            ) : (
-              <>
-                <Copy className="h-3.5 w-3.5" />
-                <span>Share Link</span>
-              </>
-            )}
-          </button>
+        <div className="flex flex-wrap items-center gap-2">
+          {canEdit && !isEditing && (
+            <button
+              type="button"
+              onClick={() => handleTogglePublicShare(!note.shareEnabled)}
+              disabled={isUpdatingShare}
+              className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition shadow-2xs disabled:opacity-50 ${
+                note.shareEnabled
+                  ? "border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100"
+                  : "border-outline/80 bg-surface text-muted hover:bg-surface-soft hover:text-foreground"
+              }`}
+            >
+              <Share2 className="h-3.5 w-3.5" />
+              <span>
+                {isUpdatingShare
+                  ? "Memproses..."
+                  : note.shareEnabled
+                    ? "Public Share: ON"
+                    : "Public Share: OFF"}
+              </span>
+            </button>
+          )}
+
+          {publicSharePath && (
+            <>
+              <button
+                type="button"
+                onClick={handleCopy}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-200 bg-surface px-3 py-1.5 text-xs font-semibold text-emerald-700 hover:bg-emerald-50 transition shadow-2xs"
+              >
+                {copied ? (
+                  <>
+                    <Check className="h-3.5 w-3.5 text-emerald-600" />
+                    <span className="text-emerald-600">Link Publik Disalin!</span>
+                  </>
+                ) : (
+                  <>
+                    <Copy className="h-3.5 w-3.5" />
+                    <span>Copy Public Link</span>
+                  </>
+                )}
+              </button>
+              {canEdit && !isEditing && (
+                <button
+                  type="button"
+                  onClick={() => handleTogglePublicShare(true, true)}
+                  disabled={isUpdatingShare}
+                  title="Buat token share baru (link lama tidak berlaku)"
+                  className="inline-flex items-center gap-1 rounded-xl border border-outline/80 bg-surface px-2.5 py-1.5 text-xs font-semibold text-muted hover:bg-surface-soft hover:text-foreground transition shadow-2xs disabled:opacity-50"
+                >
+                  <RefreshCw className="h-3.5 w-3.5" />
+                  <span>Reset Link</span>
+                </button>
+              )}
+            </>
+          )}
+
+          {!publicSharePath && (
+            <button
+              type="button"
+              onClick={handleCopy}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-outline/80 bg-surface px-3 py-1.5 text-xs font-semibold text-muted hover:bg-surface-soft hover:text-foreground transition shadow-2xs"
+            >
+              {copied ? (
+                <>
+                  <Check className="h-3.5 w-3.5 text-emerald-600" />
+                  <span className="text-emerald-600">Copied Link!</span>
+                </>
+              ) : (
+                <>
+                  <Copy className="h-3.5 w-3.5" />
+                  <span>Copy Note URL</span>
+                </>
+              )}
+            </button>
+          )}
 
           {canEdit && !isEditing && (
             <>

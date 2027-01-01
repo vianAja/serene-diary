@@ -4,6 +4,7 @@ import {
   constantTimeSecretEquals,
   isSafeHttpUrl,
   validateEdlinkSnapshotPayload,
+  verifyKuliahSyncOriginAndHost,
   verifyKuliahSyncSecret,
 } from "../kuliah-sync-security";
 
@@ -150,4 +151,55 @@ test("validates EdlinkStatusSnapshot payloads strictly and rejects fromFile or u
     assert.equal(validRes.snapshot.courses.length, 1);
     assert.equal(validRes.snapshot.courses[0].items.length, 1);
   }
+});
+
+test("rejects placeholder secret, untrusted CORS Origin, and disallowed Host headers", () => {
+  const placeholderRes = verifyKuliahSyncSecret(
+    makeHeaders({ "x-sync-secret": "replace-with-sync-secret" }),
+    "replace-with-sync-secret",
+  );
+  assert.equal(placeholderRes.ok, false);
+  if (!placeholderRes.ok) assert.equal(placeholderRes.status, 403);
+
+  const env = {
+    KULIAH_SYNC_ALLOWED_ORIGINS: "http://localhost:3000,https://staging.serene.local",
+    KULIAH_SYNC_ALLOWED_HOSTS: "localhost:3000,staging.serene.local",
+  };
+
+  // Non-browser CLI/server request (no Origin) with allowed Host passes
+  const cliOk = verifyKuliahSyncOriginAndHost(
+    makeHeaders({ host: "localhost:3000" }),
+    env,
+  );
+  assert.equal(cliOk.ok, true);
+
+  // Allowed browser Origin passes
+  const browserOk = verifyKuliahSyncOriginAndHost(
+    makeHeaders({ host: "localhost:3000", origin: "http://localhost:3000" }),
+    env,
+  );
+  assert.equal(browserOk.ok, true);
+  if (browserOk.ok) assert.equal(browserOk.allowedOrigin, "http://localhost:3000");
+
+  // Untrusted browser Origin rejected with 403
+  const evilOrigin = verifyKuliahSyncOriginAndHost(
+    makeHeaders({ host: "localhost:3000", origin: "https://evil.example" }),
+    env,
+  );
+  assert.equal(evilOrigin.ok, false);
+  if (!evilOrigin.ok) assert.equal(evilOrigin.status, 403);
+
+  // Disallowed Host rejected with 403
+  const badHost = verifyKuliahSyncOriginAndHost(
+    makeHeaders({ host: "evil.example" }),
+    env,
+  );
+  assert.equal(badHost.ok, false);
+  if (!badHost.ok) assert.equal(badHost.status, 403);
+
+  // Prototype pollution key rejected
+  const protoRes = validateEdlinkSnapshotPayload(
+    JSON.parse('{"courses":[],"constructor":{"polluted":true}}'),
+  );
+  assert.equal(protoRes.ok, false);
 });

@@ -9,18 +9,26 @@ export async function POST(request: Request) {
         error:
           "Password authentication is disabled in production mode. Please sign in with Google SSO.",
       },
-      { status: 403 },
+      { status: 403, headers: { "Cache-Control": "no-store" } },
+    );
+  }
+
+  let body: {
+    username?: string;
+    email?: string;
+    password?: string;
+    fullName?: string;
+  };
+  try {
+    body = (await request.json()) as typeof body;
+  } catch {
+    return NextResponse.json(
+      { error: "Invalid JSON payload." },
+      { status: 400, headers: { "Cache-Control": "no-store" } },
     );
   }
 
   try {
-    const body = (await request.json()) as {
-      username?: string;
-      email?: string;
-      password?: string;
-      fullName?: string;
-    };
-
     const user = await registerStagingUser({
       username: body.username ?? "",
       email: body.email,
@@ -38,11 +46,14 @@ export async function POST(request: Request) {
           name: user.name,
         },
       },
-      { status: 201 },
+      { status: 201, headers: { "Cache-Control": "no-store" } },
     );
   } catch (error) {
     const message =
       error instanceof Error ? error.message : "Gagal mendaftarkan akun staging.";
-    return NextResponse.json({ error: message }, { status: 400 });
+    return NextResponse.json(
+      { error: message },
+      { status: 400, headers: { "Cache-Control": "no-store" } },
+    );
   }
 }

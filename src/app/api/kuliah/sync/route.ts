@@ -7,6 +7,7 @@ import {
 } from "@/lib/kuliah-storage";
 import {
   validateEdlinkSnapshotPayload,
+  verifyKuliahSyncOriginAndHost,
   verifyKuliahSyncSecret,
 } from "@/lib/kuliah-sync-security";
 
@@ -14,12 +15,58 @@ export const dynamic = "force-dynamic";
 
 const MAX_BODY_BYTES = 2 * 1024 * 1024; // 2 MB
 
+function buildSyncHeaders(allowedOrigin: string | null): Record<string, string> {
+  const headers: Record<string, string> = {
+    "Cache-Control": "no-store",
+    Vary: "Origin",
+    "X-Content-Type-Options": "nosniff",
+  };
+  if (allowedOrigin) {
+    headers["Access-Control-Allow-Origin"] = allowedOrigin;
+    headers["Access-Control-Allow-Methods"] = "POST, OPTIONS";
+    headers["Access-Control-Allow-Headers"] = "Content-Type, Authorization, X-Sync-Secret";
+    headers["Access-Control-Max-Age"] = "600";
+  }
+  return headers;
+}
+
+export async function OPTIONS(request: Request) {
+  const originCheck = verifyKuliahSyncOriginAndHost(request.headers);
+  if (!originCheck.ok) {
+    return NextResponse.json(
+      { error: originCheck.error },
+      { status: originCheck.status, headers: buildSyncHeaders(null) },
+    );
+  }
+  return new NextResponse(null, {
+    status: 204,
+    headers: buildSyncHeaders(originCheck.allowedOrigin),
+  });
+}
+
+export async function GET() {
+  return NextResponse.json(
+    { error: "Method Not Allowed." },
+    { status: 405, headers: { ...buildSyncHeaders(null), Allow: "POST, OPTIONS" } },
+  );
+}
+
 export async function POST(request: Request) {
+  const originCheck = verifyKuliahSyncOriginAndHost(request.headers);
+  if (!originCheck.ok) {
+    return NextResponse.json(
+      { error: originCheck.error },
+      { status: originCheck.status, headers: buildSyncHeaders(null) },
+    );
+  }
+
+  const responseHeaders = buildSyncHeaders(originCheck.allowedOrigin);
+
   const authResult = verifyKuliahSyncSecret(request.headers);
   if (!authResult.ok) {
     return NextResponse.json(
       { error: authResult.error },
-      { status: authResult.status, headers: { "Cache-Control": "no-store" } },
+      { status: authResult.status, headers: responseHeaders },
     );
   }
 
@@ -100,13 +147,13 @@ export async function POST(request: Request) {
         result,
         snapshot: updatedSnapshot,
       },
-      { headers: { "Cache-Control": "no-store" } },
+      { headers: responseHeaders },
     );
   } catch (error) {
     console.error("POST /api/kuliah/sync error:", error);
     return NextResponse.json(
       { error: "Sinkronisasi kuliah gagal. Periksa log server." },
-      { status: 500, headers: { "Cache-Control": "no-store" } },
+      { status: 500, headers: responseHeaders },
     );
   }
 }

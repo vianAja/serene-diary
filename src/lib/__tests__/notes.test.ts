@@ -2,8 +2,10 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   escapePostgrestFilterValue,
+  generatePublicShareToken,
   generateRandomNoteId,
   isNoteVisibility,
+  isValidPublicShareToken,
   NoteForbiddenError,
   NoteNotFoundError,
 } from "../notes";
@@ -43,4 +45,18 @@ test("typed note errors expose expected names and messages", () => {
   const notFound = new NoteNotFoundError();
   assert.equal(notFound.name, "NoteNotFoundError");
   assert.equal(notFound.message, "Note not found.");
+});
+
+test("generatePublicShareToken creates high-entropy unguessable tokens and validator rejects weak IDs", () => {
+  const t1 = generatePublicShareToken();
+  const t2 = generatePublicShareToken();
+  assert.notEqual(t1, t2);
+  assert.equal(isValidPublicShareToken(t1), true);
+  assert.equal(isValidPublicShareToken(t2), true);
+
+  assert.equal(isValidPublicShareToken("1"), false);
+  assert.equal(isValidPublicShareToken("nt_abc123456789"), false);
+  assert.equal(isValidPublicShareToken("sh_short"), false);
+  assert.equal(isValidPublicShareToken("../etc/passwd"), false);
+  assert.equal(isValidPublicShareToken(null), false);
 });

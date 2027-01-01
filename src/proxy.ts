@@ -48,9 +48,9 @@ export async function proxy(request: NextRequest) {
     return NextResponse.next();
   }
 
-  const isPublicNoteRoute = /^\/notes\/[^/]+$/.test(pathname) && pathname !== "/notes/new";
+  const isPublicShareRoute = /^\/share\/[A-Za-z0-9_-]+$/.test(pathname);
   const isPublicRoute =
-    publicRoutes.some((route) => pathname.startsWith(route)) || isPublicNoteRoute;
+    publicRoutes.some((route) => pathname.startsWith(route)) || isPublicShareRoute;
 
   if (isPublicRoute) {
     return NextResponse.next();

@@ -1,4 +1,5 @@
 import { and, eq, inArray, or } from "drizzle-orm";
+import { getJakartaWeekDatesMondayToSunday } from "@/lib/date-utils";
 import { getDb } from "@/lib/db/client";
 import { checklistEntries, dailyChecklists } from "@/lib/db/schema";
 import { getSupabaseAdmin } from "@/lib/supabase/server";
@@ -279,6 +280,23 @@ export async function loadWeeklyEntries(
     console.error("loadWeeklyEntries error:", error);
     return {};
   }
+}
+
+// Load both today's entries and the full Mon–Sun WIB week entries for recurrence resolution
+export async function loadCheckinStateForDate(
+  userId: string,
+  dateIso: string,
+): Promise<{
+  dailyEntries: Record<string, boolean>;
+  weeklyEntriesByDate: Record<string, Record<string, boolean>>;
+}> {
+  const weekDates = getJakartaWeekDatesMondayToSunday(dateIso);
+  const datesToFetch = weekDates.includes(dateIso)
+    ? weekDates
+    : [...weekDates, dateIso];
+  const weeklyEntriesByDate = await loadWeeklyEntries(userId, datesToFetch);
+  const dailyEntries = weeklyEntriesByDate[dateIso] ?? {};
+  return { dailyEntries, weeklyEntriesByDate };
 }
 
 // Toggle or upsert a single checklist entry

@@ -1,8 +1,14 @@
 "use client";
 
 import ReactMarkdown from "react-markdown";
+import rehypeSanitize from "rehype-sanitize";
 import remarkGfm from "remark-gfm";
 import type { Components } from "react-markdown";
+import {
+  sanitizeMarkdownUrl,
+  sanitizeRawMarkdownForPreview,
+  strictMarkdownSanitizeSchema,
+} from "@/lib/markdown-security";
 
 const components: Components = {
   h1: ({ children }) => (
@@ -92,16 +98,23 @@ const components: Components = {
   hr: () => (
     <hr className="my-6 border-outline/50" />
   ),
-  a: ({ href, children }) => (
-    <a
-      href={href}
-      target="_blank"
-      rel="noopener noreferrer"
-      className="text-primary underline underline-offset-2 hover:text-primary/80 transition-colors"
-    >
-      {children}
-    </a>
-  ),
+  a: ({ href, children }) => {
+    const safeHref = sanitizeMarkdownUrl(href, "link");
+    if (!safeHref || safeHref === "#blocked") {
+      return <span className="text-muted underline decoration-dotted">{children}</span>;
+    }
+    const isExternal = safeHref.startsWith("http://") || safeHref.startsWith("https://");
+    return (
+      <a
+        href={safeHref}
+        target={isExternal ? "_blank" : undefined}
+        rel={isExternal ? "noopener noreferrer nofollow" : undefined}
+        className="text-primary underline underline-offset-2 hover:text-primary/80 transition-colors"
+      >
+        {children}
+      </a>
+    );
+  },
   table: ({ children }) => (
     <div className="my-5 overflow-x-auto rounded-xl border border-outline/60">
       <table className="w-full border-collapse text-sm">
@@ -134,14 +147,20 @@ const components: Components = {
       {children}
     </td>
   ),
-  img: ({ src, alt }) => (
-    // eslint-disable-next-line @next/next/no-img-element
-    <img
-      src={src}
-      alt={alt ?? ""}
-      className="my-5 max-w-full rounded-xl border border-outline/40 shadow-sm"
-    />
-  ),
+  img: ({ src, alt }) => {
+    const safeSrc = sanitizeMarkdownUrl(typeof src === "string" ? src : undefined, "image");
+    if (!safeSrc) return null;
+    return (
+      // eslint-disable-next-line @next/next/no-img-element
+      <img
+        src={safeSrc}
+        alt={alt ?? ""}
+        loading="lazy"
+        referrerPolicy="no-referrer"
+        className="my-5 max-w-full rounded-xl border border-outline/40 shadow-sm"
+      />
+    );
+  },
 };
 
 interface MarkdownRendererProps {
@@ -150,13 +169,15 @@ interface MarkdownRendererProps {
 }
 
 export function MarkdownRenderer({ content, className = "" }: MarkdownRendererProps) {
+  const safeContent = sanitizeRawMarkdownForPreview(content);
   return (
     <div className={`markdown-content ${className}`}>
       <ReactMarkdown
         remarkPlugins={[remarkGfm]}
+        rehypePlugins={[[rehypeSanitize, strictMarkdownSanitizeSchema]]}
         components={components}
       >
-        {content}
+        {safeContent}
       </ReactMarkdown>
     </div>
   );

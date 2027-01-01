@@ -41,6 +41,7 @@ export const templateChecklistItems = pgTable("template_checklist_items", {
   category: text("category").notNull(),
   description: text("description").notNull(),
   window: text("window").notNull(),
+  recurrence: text("recurrence").notNull().default("daily"),
   position: integer("position").notNull(),
 });
 
@@ -71,6 +72,7 @@ export const checklistEntries = pgTable("checklist_entries", {
   category: text("category").notNull(),
   description: text("description").notNull(),
   window: text("window").notNull(),
+  recurrence: text("recurrence").notNull().default("daily"),
   completed: boolean("completed").notNull().default(false),
   position: integer("position").notNull(),
   completedAt: timestamp("completed_at", { withTimezone: true }),
@@ -97,6 +99,8 @@ export const notes = pgTable("notes", {
   content: text("content").notNull().default(""),
   category: text("category").notNull().default("General"),
   visibility: text("visibility").notNull().default("private"), // 'public' | 'authenticated' | 'private'
+  shareToken: text("share_token").unique(),
+  shareEnabled: boolean("share_enabled").notNull().default(false),
   isPinned: boolean("is_pinned").notNull().default(false),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),

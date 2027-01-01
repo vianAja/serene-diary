@@ -1,4 +1,9 @@
 import { sql } from "drizzle-orm";
+import {
+  DEFAULT_CHECKIN_ITEMS,
+  type CheckinRecurrence,
+} from "@/lib/checkin-rules";
+import { formatJakartaDate, getJakartaDateString } from "@/lib/date-utils";
 import { getDb } from "@/lib/db/client";
 import { getSupabaseAdmin } from "@/lib/supabase/server";
 
@@ -10,6 +15,7 @@ export type ChecklistTask = {
   completed: boolean;
   color: string;
   window: string;
+  recurrence?: CheckinRecurrence;
 };
 
 export type TemplateItem = Omit<ChecklistTask, "completed" | "color">;
@@ -27,59 +33,32 @@ export type TemplateDefinition = {
 };
 
 const demoUserId = "demo-user";
-const today = new Date();
 
 const templateDefinitions: TemplateDefinition[] = [
   {
-    id: "template-morning-routine",
-    name: "Morning Routine",
+    id: "template-daily-routine",
+    name: "Rutinitas Harian & Mingguan",
     description:
-      "A grounding morning routine designed to start the day with clarity, calm, and intentional priorities.",
-    focus: "Mindful kick-off",
+      "Check-in harian fleksibel (WIB), checklist kuliah mingguan dengan reset otomatis setiap Senin, dan Tahlil khusus hari Jumat.",
+    focus: "Ritme Harian & Mingguan",
     color: "#47626c",
-    shortLabel: "AM",
-    frequency: "Every Day",
+    shortLabel: "RT",
+    frequency: "Every Day (WIB)",
     active: true,
-    items: [
-      {
-        id: "morning-breathing",
-        label: "15-minute meditation",
-        category: "Health",
-        description:
-          "Use a slower breathing rhythm to reduce mental noise before the workday begins.",
-        window: "06.00 - 07.00",
-      },
-      {
-        id: "morning-gratitude",
-        label: "Write 3 gratitude notes",
-        category: "Personal",
-        description:
-          "Capture three positive moments to create a steadier and more optimistic tone for the day.",
-        window: "07.00 - 07.30",
-      },
-      {
-        id: "morning-priority",
-        label: "Review top priorities",
-        category: "Work",
-        description:
-          "Make the most important outcomes visible before the rest of the agenda takes over.",
-        window: "08.00 - 08.20",
-      },
-      {
-        id: "morning-hydration",
-        label: "Drink 2L of water",
-        category: "Health",
-        description:
-          "A simple habit that helps keep energy levels steady throughout the day.",
-        window: "All day",
-      },
-    ],
+    items: DEFAULT_CHECKIN_ITEMS.map((item) => ({
+      id: item.id,
+      label: item.label,
+      category: item.category,
+      description: item.description,
+      window: item.window,
+      recurrence: item.recurrence,
+    })),
   },
   {
     id: "template-workday-focus",
     name: "Workday Focus",
     description:
-      "A workday template built to protect productive rhythm, reduce context switching, and surface blockers early.",
+      "Template opsional untuk menjaga ritme kerja produktif, meminimalkan context switching, dan mencatat blocker lebih awal.",
     focus: "Execution flow",
     color: "#a16f54",
     shortLabel: "WK",
@@ -92,6 +71,7 @@ const templateDefinitions: TemplateDefinition[] = [
         category: "Work",
         description: "Reserve uninterrupted focus time for the most valuable work on your list.",
         window: "09.00 - 10.30",
+        recurrence: "daily",
       },
       {
         id: "work-blocker-check",
@@ -99,6 +79,7 @@ const templateDefinitions: TemplateDefinition[] = [
         category: "Work",
         description: "Capture obstacles early so they do not remain hidden until late in the day.",
         window: "11.00 - 11.15",
+        recurrence: "daily",
       },
       {
         id: "work-team-sync",
@@ -107,6 +88,7 @@ const templateDefinitions: TemplateDefinition[] = [
         description:
           "Keep progress visible without creating repeated manual follow-ups.",
         window: "15.00 - 15.30",
+        recurrence: "daily",
       },
     ],
   },
@@ -114,7 +96,7 @@ const templateDefinitions: TemplateDefinition[] = [
     id: "template-weekend-reset",
     name: "Weekend Reset",
     description:
-      "A lighter weekend reset for recovery, reflection, and a more intentional close to the week.",
+      "Template akhir pekan untuk pemulihan, refleksi mingguan, dan persiapan tenang sebelum Senin.",
     focus: "Reflection",
     color: "#5b7f68",
     shortLabel: "WE",
@@ -128,6 +110,7 @@ const templateDefinitions: TemplateDefinition[] = [
         description:
           "Use light movement to release tension after a demanding week.",
         window: "Morning / Evening",
+        recurrence: "daily",
       },
       {
         id: "weekend-reflect",
@@ -136,6 +119,7 @@ const templateDefinitions: TemplateDefinition[] = [
         description:
           "Review what worked well and what should be simplified for next week.",
         window: "18.00 - 19.00",
+        recurrence: "daily",
       },
       {
         id: "weekend-plan",
@@ -144,21 +128,25 @@ const templateDefinitions: TemplateDefinition[] = [
         description:
           "Start Monday with a calmer mind and a clearer sense of direction.",
         window: "19.00 - 19.30",
+        recurrence: "daily",
       },
     ],
   },
 ];
 
-const checklistTasks: ChecklistTask[] = templateDefinitions[0].items.map(
-  (item, index) => ({
-    ...item,
-    completed: index < 2,
-    color: index % 2 === 0 ? "#47626c" : "#a16f54",
-  }),
-);
+const checklistTasks: ChecklistTask[] = DEFAULT_CHECKIN_ITEMS.map((item) => ({
+  id: item.id,
+  label: item.label,
+  category: item.category,
+  description: item.description,
+  window: item.window,
+  recurrence: item.recurrence,
+  completed: false,
+  color: item.color,
+}));
 
 function formatDate(date: Date, options: Intl.DateTimeFormatOptions) {
-  return new Intl.DateTimeFormat("en-US", options).format(date);
+  return formatJakartaDate(date, options, "en-US");
 }
 
 function makeDateOffset(base: Date, offset: number) {
@@ -168,11 +156,12 @@ function makeDateOffset(base: Date, offset: number) {
 }
 
 function toIsoDate(date: Date) {
-  return date.toISOString().slice(0, 10);
+  return getJakartaDateString(date);
 }
 
 function weekDays() {
-  const start = makeDateOffset(today, -3);
+  const now = new Date();
+  const start = makeDateOffset(now, -3);
 
   return Array.from({ length: 7 }, (_, index) => {
     const day = makeDateOffset(start, index);
@@ -195,11 +184,12 @@ function monthlyBars() {
 }
 
 function monthlyHeatmap() {
+  const now = new Date();
   const cells = [];
-  const firstDay = new Date(today.getFullYear(), today.getMonth(), 1);
+  const firstDay = new Date(now.getFullYear(), now.getMonth(), 1);
   const totalDays = new Date(
-    today.getFullYear(),
-    today.getMonth() + 1,
+    now.getFullYear(),
+    now.getMonth() + 1,
     0,
   ).getDate();
   const tones = ["#ece7df", "#dbe6ea", "#89a8b2", "#47626c"];
@@ -223,27 +213,36 @@ function monthlyHeatmap() {
 }
 
 export function getHeaderDateLabel() {
-  return formatDate(today, {
-    weekday: "long",
-    day: "numeric",
-    month: "long",
-    year: "numeric",
-  });
-}
-
-export function getDailyDashboardSnapshot() {
-  const total = checklistTasks.length;
-  const completed = checklistTasks.filter((task) => task.completed).length;
-  const progress = Math.round((completed / total) * 100);
-
-  return {
-    heading: `${formatDate(today, {
+  return formatJakartaDate(
+    new Date(),
+    {
       weekday: "long",
       day: "numeric",
       month: "long",
-    })} Checklist`,
+      year: "numeric",
+    },
+    "id-ID",
+  );
+}
+
+export function getDailyDashboardSnapshot() {
+  const now = new Date();
+  const total = checklistTasks.length;
+  const completed = checklistTasks.filter((task) => task.completed).length;
+  const progress = total > 0 ? Math.round((completed / total) * 100) : 0;
+
+  return {
+    heading: `${formatJakartaDate(
+      now,
+      {
+        weekday: "long",
+        day: "numeric",
+        month: "long",
+      },
+      "id-ID",
+    )}`,
     quote:
-      '"Small habits practiced consistently create stronger progress than large goals pursued in a rush."',
+      '"Ritme harian yang konsisten dan fleksibel jauh lebih berkelanjutan daripada jadwal kaku yang melelahkan."',
     progress,
     progressLabel: `${progress}%`,
     streakDays: 12,
@@ -251,17 +250,17 @@ export function getDailyDashboardSnapshot() {
     activeTemplate: {
       name: templateDefinitions[0].name,
       description: templateDefinitions[0].description,
-      tags: ["Health", "Personal", "Work"],
+      tags: ["Harian", "Mingguan (Senin)", "Jumat (WIB)"],
     },
     highlights: [
-      { label: "Completed this week", value: "28 checklist items" },
-      { label: "Most consistent habit", value: "Morning meditation" },
-      { label: "Most used template", value: "Morning Routine" },
+      { label: "Timezone aktif", value: "WIB (Asia/Jakarta)" },
+      { label: "Reset mingguan kuliah", value: "Setiap Senin 00.00 WIB" },
+      { label: "Template aktif", value: "Rutinitas Harian & Mingguan" },
     ],
     monthlyPreview: {
-      title: "Consistency is up by 14%",
+      title: "Ritme terjaga konsisten",
       description:
-        "Checklist completion improved versus the previous period, especially across the morning routine.",
+        "Checklist harian, mingguan kuliah, dan agenda khusus Jumat tersinkron otomatis dalam zona waktu WIB.",
     },
   };
 }
@@ -360,10 +359,11 @@ export function getWeeklyReportSnapshot() {
 }
 
 export function getMonthlyReportSnapshot() {
+  const now = new Date();
   return {
     summary: {
       totalCompleted: 128,
-      period: formatDate(today, { month: "long", year: "numeric" }),
+      period: formatDate(now, { month: "long", year: "numeric" }),
       change: "+14% versus last month",
       dailyAverage: 4.2,
     },
@@ -448,6 +448,7 @@ export async function getDashboardStatus() {
 }
 
 export function buildDatabaseSeed() {
+  const now = new Date();
   const templates = templateDefinitions.map((template) => ({
     id: template.id,
     userId: demoUserId,
@@ -468,6 +469,7 @@ export function buildDatabaseSeed() {
       category: item.category,
       description: item.description,
       window: item.window,
+      recurrence: item.recurrence ?? "daily",
       position: index,
     })),
   );
@@ -475,7 +477,7 @@ export function buildDatabaseSeed() {
   const checklists = Array.from({ length: 14 }, (_, index) => {
     const template =
       index % 6 === 0 ? templateDefinitions[2] : templateDefinitions[0];
-    const checklistDate = makeDateOffset(today, -index);
+    const checklistDate = makeDateOffset(now, -index);
     const progress = [50, 100, 75, 100, 75, 50, 100][index % 7];
 
     return {
@@ -511,9 +513,10 @@ export function buildDatabaseSeed() {
         category: item.category,
         description: item.description,
         window: item.window,
+        recurrence: item.recurrence ?? "daily",
         completed,
         position: itemIndex,
-        completedAt: completed ? makeDateOffset(today, -checklistIndex) : null,
+        completedAt: completed ? makeDateOffset(now, -checklistIndex) : null,
       };
     });
   });

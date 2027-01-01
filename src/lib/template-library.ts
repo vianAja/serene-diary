@@ -1,5 +1,9 @@
 import { and, asc, desc, eq, inArray, or } from "drizzle-orm";
 import {
+  isCheckinRecurrence,
+  type CheckinRecurrence,
+} from "@/lib/checkin-rules";
+import {
   getTemplateManagementSnapshot,
   type TemplateDefinition,
   type TemplateItem,
@@ -189,6 +193,7 @@ function mapTemplates(
       category: item.category,
       description: item.description,
       window: item.window,
+      recurrence: isCheckinRecurrence(item.recurrence) ? item.recurrence : "daily",
     });
     itemsByTemplateId.set(item.templateId, currentItems);
   }
@@ -252,6 +257,9 @@ export async function getTemplateLibrary(
           category: String(item.category),
           description: String(item.description),
           window: String(item.window),
+          recurrence: isCheckinRecurrence(item.recurrence)
+            ? (item.recurrence as CheckinRecurrence)
+            : "daily",
         });
         itemsByTemplate.set(tid, list);
       }

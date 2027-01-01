@@ -8,6 +8,7 @@ import {
   resolveAuthSecret,
   resolveGoogleCredentials,
   resolveUseSecureCookies,
+  verifyLocalDevStagingCredentials,
 } from "@/lib/auth-config";
 import { authenticateWithSupabasePassword } from "@/lib/supabase-auth";
 
@@ -36,13 +37,29 @@ if (isPasswordAuthEnabled()) {
         identifier: { label: "Username atau Email", type: "text" },
         password: { label: "Password", type: "password" },
       },
-      async authorize(credentials) {
+      async authorize(credentials, req) {
         if (!isPasswordAuthEnabled()) {
           return null;
         }
 
         const identifier = credentials?.identifier?.trim() ?? "";
         const password = credentials?.password ?? "";
+
+        const rawHost = req?.headers?.host;
+        const hostHeader = Array.isArray(rawHost)
+          ? rawHost[0]
+          : typeof rawHost === "string"
+            ? rawHost
+            : undefined;
+
+        const localUser = verifyLocalDevStagingCredentials({
+          identifier,
+          password,
+          hostHeader,
+        });
+        if (localUser) {
+          return localUser;
+        }
 
         const user = await authenticateWithSupabasePassword(identifier, password);
         return {

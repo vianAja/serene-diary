@@ -4,11 +4,14 @@ import {
   DUMMY_GOOGLE_CLIENT_ID,
   DUMMY_GOOGLE_CLIENT_SECRET,
   createAuthCallbacks,
+  isLocalStagingLoginAllowed,
+  isLoopbackHostHeader,
   resolveAuthSecret,
   resolveAuthUrl,
   resolveGoogleCredentials,
   resolveUseSecureCookies,
   shouldProxyUseSecureCookie,
+  verifyLocalDevStagingCredentials,
 } from "../auth-config";
 
 test("resolveGoogleCredentials trims values, falls back to AUTH_GOOGLE_*, and detects placeholders", () => {
@@ -310,5 +313,105 @@ test("Google jwt and session callbacks set authProvider, allowlist flag, and han
   assert.equal(
     resolvedSession.user?.image,
     "https://lh3.googleusercontent.com/a/photo",
+  );
+});
+
+test("env-driven local staging login is fail-closed and active only for local loopback staging", () => {
+  assert.equal(isLoopbackHostHeader("localhost"), true);
+  assert.equal(isLoopbackHostHeader("localhost:8080"), true);
+  assert.equal(isLoopbackHostHeader("127.0.0.1:8080"), true);
+  assert.equal(isLoopbackHostHeader("[::1]:8080"), true);
+  assert.equal(isLoopbackHostHeader("staging.example.com"), false);
+  assert.equal(isLoopbackHostHeader("localhost.evil.com"), false);
+
+  const localStgEnv = {
+    APP_ENV: "stg",
+    NODE_ENV: "production",
+    NEXTAUTH_URL: "http://localhost:8080",
+    LOCAL_DEV_LOGIN_USER: "dev_tester",
+    LOCAL_DEV_LOGIN_PASS: "dummy-local-pass-9876",
+    LOCAL_DEV_LOGIN_EMAIL: "owner@example.com",
+  };
+
+  assert.equal(
+    isLocalStagingLoginAllowed({ env: localStgEnv, hostHeader: "localhost:8080" }),
+    true,
+  );
+
+  // Valid credentials on loopback staging succeed
+  const okUser = verifyLocalDevStagingCredentials({
+    identifier: "dev_tester",
+    password: "dummy-local-pass-9876",
+    hostHeader: "localhost:8080",
+    env: localStgEnv,
+  });
+  assert.deepEqual(okUser, {
+    id: "local-staging-dev",
+    email: "owner@example.com",
+    name: "dev_tester",
+  });
+
+  // Wrong credentials fail
+  assert.equal(
+    verifyLocalDevStagingCredentials({
+      identifier: "dev_tester",
+      password: "wrong-password",
+      hostHeader: "localhost:8080",
+      env: localStgEnv,
+    }),
+    null,
+  );
+
+  // Blocked in production mode
+  assert.equal(
+    verifyLocalDevStagingCredentials({
+      identifier: "dev_tester",
+      password: "dummy-local-pass-9876",
+      hostHeader: "localhost:8080",
+      env: { ...localStgEnv, APP_ENV: "prod" },
+    }),
+    null,
+  );
+
+  // Blocked on Vercel
+  assert.equal(
+    verifyLocalDevStagingCredentials({
+      identifier: "dev_tester",
+      password: "dummy-local-pass-9876",
+      hostHeader: "localhost:8080",
+      env: { ...localStgEnv, VERCEL: "1" },
+    }),
+    null,
+  );
+
+  // Blocked when NODE_ENV=production and NEXTAUTH_URL is non-loopback
+  assert.equal(
+    verifyLocalDevStagingCredentials({
+      identifier: "dev_tester",
+      password: "dummy-local-pass-9876",
+      hostHeader: "localhost:8080",
+      env: { ...localStgEnv, NEXTAUTH_URL: "https://stg.example.com" },
+    }),
+    null,
+  );
+
+  // Blocked on non-loopback Host header
+  assert.equal(
+    verifyLocalDevStagingCredentials({
+      identifier: "dev_tester",
+      password: "dummy-local-pass-9876",
+      hostHeader: "stg.example.com",
+      env: localStgEnv,
+    }),
+    null,
+  );
+
+  // Blocked when env vars are missing
+  assert.equal(
+    isLocalStagingLoginAllowed({
+      env: { APP_ENV: "stg", NEXTAUTH_URL: "http://localhost:8080" },
+      hostHeader: "localhost:8080",
+    }),
+    false,
   );
 });

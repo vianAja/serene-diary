@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import type { NextAuthOptions } from "next-auth";
 import { getDefaultOwnerEmail } from "@/lib/app-env";
 
@@ -41,6 +42,128 @@ export function resolveGoogleCredentials(
 
 export function resolveAuthUrl(env: EnvLike = process.env): string {
   return (env.NEXTAUTH_URL ?? env.AUTH_URL ?? "").trim();
+}
+
+function sha256TimingSafeEqual(a: string, b: string): boolean {
+  const digestA = crypto.createHash("sha256").update(a, "utf8").digest();
+  const digestB = crypto.createHash("sha256").update(b, "utf8").digest();
+  return crypto.timingSafeEqual(digestA, digestB);
+}
+
+/**
+ * Checks whether an HTTP Host header refers strictly to local loopback.
+ */
+export function isLoopbackHostHeader(host: string | null | undefined): boolean {
+  if (!host || typeof host !== "string") return false;
+  const trimmed = host.trim().toLowerCase();
+  if (!trimmed) return false;
+  if (trimmed === "::1" || trimmed === "[::1]") return true;
+  if (/^\[::1\]:\d{1,5}$/.test(trimmed)) return true;
+  const withoutPort = trimmed.replace(/:\d{1,5}$/, "");
+  return withoutPort === "localhost" || withoutPort === "127.0.0.1";
+}
+
+function isLocalLoopbackAuthUrl(url: string): boolean {
+  const lowered = url.trim().toLowerCase();
+  return (
+    lowered.startsWith("http://localhost") ||
+    lowered.startsWith("http://127.0.0.1") ||
+    lowered.startsWith("http://[::1]")
+  );
+}
+
+/**
+ * Fail-closed gate for env-driven local staging credentials login.
+ * Active ONLY when running local staging (APP_ENV=stg, non-Vercel, dev or loopback URL,
+ * loopback Host header when present, and both LOCAL_DEV_LOGIN_USER & LOCAL_DEV_LOGIN_PASS set).
+ */
+export function isLocalStagingLoginAllowed(params: {
+  env?: EnvLike;
+  hostHeader?: string | null;
+} = {}): boolean {
+  const env = params.env ?? process.env;
+
+  // 1. Must explicitly be staging mode via server-only APP_ENV
+  const rawAppEnv = (env.APP_ENV ?? "prod").trim().toLowerCase();
+  if (rawAppEnv !== "stg" && rawAppEnv !== "staging") {
+    return false;
+  }
+
+  // 2. Never allowed on Vercel deployments
+  if (env.VERCEL && env.VERCEL.trim() !== "" && env.VERCEL.trim() !== "0") {
+    return false;
+  }
+
+  // 3. Must be non-production NODE_ENV OR configured with a local loopback AUTH_URL / NEXTAUTH_URL
+  const authUrl = resolveAuthUrl(env);
+  const isLocalRuntime =
+    env.NODE_ENV !== "production" || isLocalLoopbackAuthUrl(authUrl);
+  if (!isLocalRuntime) {
+    return false;
+  }
+
+  // 4. When Host header is present on the request, it must be loopback
+  if (params.hostHeader !== undefined && params.hostHeader !== null) {
+    if (!isLoopbackHostHeader(params.hostHeader)) {
+      return false;
+    }
+  }
+
+  // 5. Both env credentials must be explicitly configured
+  const expectedUser = env.LOCAL_DEV_LOGIN_USER?.trim() ?? "";
+  const expectedPass = env.LOCAL_DEV_LOGIN_PASS ?? "";
+  if (!expectedUser || !expectedPass) {
+    return false;
+  }
+
+  return true;
+}
+
+export type LocalDevStagingUser = {
+  id: string;
+  email: string;
+  name: string;
+};
+
+/**
+ * Verifies local staging credentials against LOCAL_DEV_LOGIN_USER / LOCAL_DEV_LOGIN_PASS
+ * using constant-time SHA-256 comparison. Returns null if disabled or invalid.
+ */
+export function verifyLocalDevStagingCredentials(params: {
+  identifier: string;
+  password: string;
+  hostHeader?: string | null;
+  env?: EnvLike;
+}): LocalDevStagingUser | null {
+  const env = params.env ?? process.env;
+  if (!isLocalStagingLoginAllowed({ env, hostHeader: params.hostHeader })) {
+    return null;
+  }
+
+  const expectedUser = env.LOCAL_DEV_LOGIN_USER?.trim() ?? "";
+  const expectedPass = env.LOCAL_DEV_LOGIN_PASS ?? "";
+  const providedUser = params.identifier.trim();
+  const providedPass = params.password;
+
+  if (!providedUser || !providedPass) {
+    return null;
+  }
+
+  const userMatches = sha256TimingSafeEqual(providedUser, expectedUser);
+  const passMatches = sha256TimingSafeEqual(providedPass, expectedPass);
+  if (!userMatches || !passMatches) {
+    return null;
+  }
+
+  const email = (
+    env.LOCAL_DEV_LOGIN_EMAIL?.trim() || getDefaultOwnerEmail()
+  ).toLowerCase();
+
+  return {
+    id: "local-staging-dev",
+    email,
+    name: expectedUser,
+  };
 }
 
 /**
